@@ -99,7 +99,7 @@ const open = {
     if (pw.length < 8 || pw.length > 100) return bad(res, 'Password needs at least 8 characters.');
     if (Object.values(db.users).some(u => u.username === username)) return bad(res, 'That username is taken.', 409);
     const id = rid(8), salt = rid(16);
-    const u = db.users[id] = { id, username, name, about, hue, salt, hash: await scrypt(pw, salt), created: Date.now(), lastSeen: Date.now(), settings: { hideSeen: false, noReceipts: false, blocked: [] } };
+    const u = db.users[id] = { id, username, name, about, hue, salt, hash: await scrypt(pw, salt), created: Date.now(), lastSeen: Date.now(), settings: { hideSeen: false, noReceipts: false, blocked: [], textSize: 'm', previews: true, dnd: false, cleared: {} } };
     save(); sendAll('user', { user: pub(u) });
     json(res, 200, { ok: true }, { 'Set-Cookie': startSession(req, res, id) });
   },
@@ -189,7 +189,18 @@ const priv = {
   async 'POST /api/settings'(req, res, b, u) {
     if (typeof b.hideSeen === 'boolean') u.settings.hideSeen = b.hideSeen;
     if (typeof b.noReceipts === 'boolean') u.settings.noReceipts = b.noReceipts;
+    const st = u.settings;
+    if (['s', 'm', 'l'].includes(b.textSize)) st.textSize = b.textSize;
+    if (typeof b.previews === 'boolean') st.previews = b.previews;
+    if (typeof b.dnd === 'boolean') st.dnd = b.dnd;
+    if (isId(b.clearChat) && db.users[b.clearChat]) { st.cleared = st.cleared || {}; st.cleared[chatId(u.id, b.clearChat)] = Date.now(); }
     save(); sendAll('user', { user: pub(u) }); json(res, 200, { settings: u.settings });
+  },
+  async 'POST /api/username'(req, res, b, u) {
+    const nu = str(b.username, 20).toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(nu)) return bad(res, 'Username needs 3 to 20 letters, numbers or underscores.');
+    if (Object.values(db.users).some(x => x.username === nu && x.id !== u.id)) return bad(res, 'That username is taken.', 409);
+    u.username = nu; save(); sendAll('user', { user: pub(u) }); json(res, 200, { ok: true });
   },
   async 'POST /api/block'(req, res, b, u) {
     if (!isId(b.id) || !db.users[b.id]) return bad(res, 'Unknown user');

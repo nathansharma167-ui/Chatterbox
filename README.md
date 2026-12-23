@@ -52,3 +52,9 @@ Some mobile networks block direct phone to phone connections. Add a TURN relay. 
 - Data is one JSON file, which is fine for friends and family (hundreds of people), not for thousands.
 - Two-person calls only. No group chats, images, voice notes or push notifications when the app is closed yet.
 - Messages are stored unencrypted on your server, so only host it somewhere you trust.
+
+
+## What's new
+- Classic white and green look by default. Me, then Appearance, then Liquid Glass (Beta) switches to the glass look.
+- Emoji picker next to the message box.
+- Message yourself (People, top row): notes to self, echoed back.

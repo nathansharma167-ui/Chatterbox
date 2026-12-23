@@ -21,7 +21,9 @@ const el = (t, c, x) => { const e = document.createElement(t); if (c) e.classNam
 const cid = (a, b) => [a, b].sort().join('_');
 const rid16 = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
 const U = id => users.get(id);
-const nameOf = id => (U(id) && U(id).name) || 'Someone';
+const nameOf = id => id === 'echo' ? 'Echo' : (U(id) && U(id).name) || 'Someone';
+const isSelfId = id => !!me && id === me.id;
+const dname = id => isSelfId(id) ? 'You (Message yourself)' : nameOf(id);
 const isOnline = id => !!(U(id) && U(id).online);
 function avatar(id, cls) {
   const u = U(id), a = el('div', 'av' + (cls ? ' ' + cls : ''), (nameOf(id)[0] || '?').toUpperCase());
@@ -94,7 +96,7 @@ $('#upForm').onsubmit = async e => {
   e.preventDefault(); const err = $('#upErr'); err.textContent = ''; $('#upBtn').disabled = true;
   try {
     await api('signup', { name: $('#fName').value, username: $('#fUser').value, password: $('#fPass').value, about: $('#fAbout').value, hue: color });
-    $('#fPass').value = ''; await start();
+    $('#fPass').value = ''; await start(); startTour(0);
   } catch (x) { err.textContent = x.message; } finally { $('#upBtn').disabled = false; }
 };
 $('#inForm').onsubmit = async e => {
@@ -107,7 +109,7 @@ async function logout() { try { await api('logout', {}); } catch (e) { /* */ } i
 
 /* ---------- data ---------- */
 function load(d) {
-  me = d.me; users = new Map(d.users.map(u => [u.id, u])); users.set(me.id, Object.assign({}, users.get(me.id), { online: true }));
+  me = d.me; applyPrefs(); users = new Map(d.users.map(u => [u.id, u])); users.set(me.id, Object.assign({}, users.get(me.id), { online: true }));
   convos = new Map(d.convos.map(c => [c.id, c])); calls = new Map(d.calls.map(c => [c.id, c])); cfg.iceServers = d.iceServers || [];
 }
 async function start() {
@@ -125,7 +127,7 @@ function connect() {
   const on = (n, f) => es.addEventListener(n, ev => { try { f(JSON.parse(ev.data)); } catch (x) { console.error(x); } });
   es.onopen = () => { if (connectedOnce) resync(); connectedOnce = true; };
   on('msg', ({ m, unread }) => {
-    addMsg(m); const other = m.from === me.id ? m.to : m.from;
+    addMsg(m); const other = (m.from === me.id || m.from === 'echo') ? m.to : m.from;
     const c = Object.assign({ id: m.chat, other, unread: 0 }, convos.get(m.chat), { other, last: m.text, lastAt: m.ts, lastFrom: m.from, unread });
     convos.set(m.chat, c); if (m.from !== me.id) delete typingFrom[m.from];
     if (state.active === other && m.to === me.id) ack(); else { renderTabs(); renderList(); }
@@ -171,11 +173,15 @@ function renderTabs() {
   placeLens();
 }
 function placeLens() {
-  const b = document.querySelector('#tabs button.on'), l = $('#lens'); if (!b || !l || !b.offsetWidth) return;
-  const was = l.dataset.p; l.style.width = b.offsetWidth + 'px'; l.style.transform = 'translateX(' + b.offsetLeft + 'px)';
-  if (was && was !== state.tab) { l.classList.remove('mv'); void l.offsetWidth; l.classList.add('mv'); } l.dataset.p = state.tab;
+  const b=document.querySelector('#tabs button.on'),l=$('#lens');if(!b||!l||!b.offsetWidth)return;
+  const was=l.dataset.p;if(!was)l.style.transition='none';
+  l.style.width=b.offsetWidth+'px';l.style.transform='translateX('+b.offsetLeft+'px)';
+  if(!was){void l.offsetWidth;l.style.transition=''}
+  else if(was!==state.tab){l.classList.remove('mv');void l.offsetWidth;l.classList.add('mv')}l.dataset.p=state.tab;
 }
-addEventListener('resize', placeLens);
+function relens() { const l = $('#lens'); if (!l) return; l.style.transition = 'none'; l.classList.remove('mv'); const b = document.querySelector('#tabs button.on'); if (b && b.offsetWidth) { l.style.width = b.offsetWidth + 'px'; l.style.transform = 'translateX(' + b.offsetLeft + 'px)'; } void l.offsetWidth; l.style.transition = ''; }
+function relensSoon() { relens(); requestAnimationFrame(() => { relens(); setTimeout(relens, 120); setTimeout(relens, 450); }); }
+addEventListener('resize', placeLens); if (document.fonts && document.fonts.ready) document.fonts.ready.then(placeLens);
 function renderAll() {
   if (!me) return;
   $('#ttl').textContent = { chats: 'Chats', calls: 'Calls', people: 'People', me: 'Me' }[state.tab];
@@ -192,14 +198,14 @@ function renderList() {
   const L = $('#list'); L.textContent = ''; const q = $('#q').value.trim().toLowerCase().replace(/^@/, '');
   if (state.tab === 'chats') {
     let rows = [...convos.values()].filter(c => c.lastAt && U(c.other)).sort((a, b) => b.lastAt - a.lastAt);
-    if (q) rows = rows.filter(c => nameOf(c.other).toLowerCase().includes(q));
+    if (q) rows = rows.filter(c => dname(c.other).toLowerCase().includes(q));
     if (!rows.length) {
       const e = el('div', 'empty'); e.append(el('p', null, q ? 'No matching chats.' : 'No chats yet.'));
       if (!q) { const b = el('button', 'btn pri', 'Find people'); b.onclick = () => $('#newBtn').click(); e.append(b); } L.append(e); return;
     }
     for (const c of rows) {
       const r = el('button', 'row' + (state.active === c.other ? ' sel' : '')); r.append(avatar(c.other));
-      const m = el('div', 'mid'); m.append(el('div', 'nm', nameOf(c.other)), el('div', 'sub', (c.lastFrom === me.id ? 'You: ' : '') + c.last));
+      const m = el('div', 'mid'); m.append(el('div', 'nm', dname(c.other)), el('div', 'sub', c.lastAt <= clearedAt(c.other) ? 'Say hi 👋' : prefs().previews || isSelfId(c.other) ? (c.lastFrom === me.id && !isSelfId(c.other) ? 'You: ' : '') + c.last : 'Message'));
       const mt = el('div', 'meta'); mt.append(el('div', 'tm', fmtD(c.lastAt))); if (c.unread) mt.append(el('div', 'dot', String(c.unread)));
       r.append(m, mt); r.onclick = () => openChat(c.other); L.append(r);
     }
@@ -218,6 +224,9 @@ function renderList() {
     let rows = [...users.values()].filter(p => p.id !== me.id);
     if (q) rows = rows.filter(p => (p.name || '').toLowerCase().includes(q) || (p.username || '').includes(q));
     rows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const selfHit = !q || 'you yourself me notes message'.includes(q) || (me.name || '').toLowerCase().includes(q) || (me.username || '').includes(q);
+    if (selfHit) { const r = el('button', 'row'); r.append(avatar(me.id)); const m = el('div', 'mid'); m.append(el('div', 'nm', 'You (Message yourself)'), el('div', 'sub', 'Notes to self. Whatever you send is echoed back.')); r.append(m); r.onclick = () => { state.tab = 'chats'; renderTabs(); renderAll(); openChat(me.id); }; L.append(r); }
+    if (!rows.length && selfHit) return;
     if (!rows.length) { L.append(el('div', 'empty', q ? 'No registered user matches that.' : 'No one else has signed up yet. Share this site and they will appear here after they create an account.')); return; }
     for (const p of rows) {
       const r = el('button', 'row'); r.append(avatar(p.id)); const m = el('div', 'mid');
@@ -240,22 +249,29 @@ function renderMe(L) {
     b.onclick = () => { try { localStorage.setItem('cb_theme', k); } catch (e) { /* */ } applyTheme(); renderList(); }; seg.append(b);
   }
   let solid = false; try { solid = localStorage.getItem('cb_solid') === '1'; } catch (e) { /* */ }
-  L.append(group('Appearance', [srow('Theme', seg), srow('Reduce glass effects', toggle(solid, on => { try { localStorage.setItem('cb_solid', on ? '1' : '0'); } catch (e) { /* */ } document.documentElement.classList.toggle('solid', on); }))]));
+  let lg = false; try { lg = localStorage.getItem('cb_lg') === '1'; } catch (e) { /* */ }
+  L.append(group('Appearance', [srow('Liquid Glass (Beta)', toggle(lg, on => { try { localStorage.setItem('cb_lg', on ? '1' : '0'); } catch (e) { /* */ } document.documentElement.classList.toggle('lg', on); relensSoon(); renderList(); })), srow('Theme', seg), ...(lg ? [srow('Reduce glass effects', toggle(solid, on => { try { localStorage.setItem('cb_solid', on ? '1' : '0'); } catch (e) { /* */ } document.documentElement.classList.toggle('solid', on); }))] : [])]));
   const s = me.settings;
+  const sz = el('div', 'seg sm'); for (const [k, l] of [['s', 'S'], ['m', 'M'], ['l', 'L']]) { const b = el('button', prefs().textSize === k ? 'on' : '', l); b.type = 'button'; b.onclick = () => saveSettings({ textSize: k }).then(() => renderMe($('#list'))); sz.append(b); }
+  L.append(group('Chats', [srow('Message text size', sz), srow('Show message previews', toggle(prefs().previews, on => saveSettings({ previews: on }))), srow('Do not disturb (don’t ring for calls)', toggle(prefs().dnd, on => saveSettings({ dnd: on })))]));
   L.append(group('Privacy', [
     srow('Show online status and last seen', toggle(!s.hideSeen, on => saveSettings({ hideSeen: !on }))),
     srow('Read receipts', toggle(!s.noReceipts, on => saveSettings({ noReceipts: !on }))),
     srow('Blocked people', el('span', 'v', s.blocked.length ? String(s.blocked.length) : 'None'), blockedList)
   ]));
-  L.append(group('Account', [srow('Change password', null, changePassword), srow('Log out', null, logout), srow('Delete account', null, deleteAccount, 'bad')]));
+  L.append(group('Account', [srow('Change username', null, editProfile), srow('Change password', null, changePassword), srow('Replay tutorial', null, () => startTour(0)), srow('Log out', null, logout), srow('Delete account', null, deleteAccount, 'bad')]));
   L.append(group('About', [srow('Chatterbox 1.0', el('span', 'v', 'Calls are peer to peer')), srow('Messages are stored on the server that hosts this app.', null)]));
 }
-async function saveSettings(p) { try { const r = await api('settings', p); me.settings = r.settings; } catch (e) { say(e.message); } renderList(); }
+const prefs = () => Object.assign({ textSize: 'm', previews: true, dnd: false, cleared: {} }, me && me.settings);
+function applyPrefs() { document.documentElement.style.setProperty('--msg', ({ s: '14px', m: '16px', l: '19px' })[prefs().textSize] || '16px'); }
+async function saveSettings(p) { try { const r = await api('settings', p); me.settings = r.settings; } catch (e) { say(e.message); } applyPrefs(); renderList(); renderMsgs(); }
+const clearedAt = id => (prefs().cleared || {})[[me.id, id].sort().join('_')] || 0;
 function editProfile() {
   let hue = me.hue; const w = el('div'); const n = el('input', 'fld'); n.value = me.name; n.maxLength = 40; n.placeholder = 'Name';
+  const un = el('input', 'fld'); un.value = me.username; un.maxLength = 20; un.placeholder = 'Username'; un.autocapitalize = 'none'; un.style.marginTop = '8px'; const err = el('div', 'err');
   const a = el('input', 'fld'); a.value = me.about || ''; a.maxLength = 80; a.placeholder = 'About'; a.style.marginTop = '8px';
-  const sw = el('div', 'swatches'); sw.style.margin = '12px 0 4px'; swatches(sw, () => hue, h => { hue = h; }); w.append(n, a, sw);
-  sheet('Edit profile', [{ label: 'Save', pri: true, fn: async () => { try { await api('profile', { name: n.value, about: a.value, hue }); } catch (e) { say(e.message); } } }, { label: 'Cancel' }], w);
+  const sw = el('div', 'swatches'); sw.style.margin = '12px 0 4px'; swatches(sw, () => hue, h => { hue = h; }); w.append(n, un, a, sw, err);
+  sheet('Edit profile', [{ label: 'Save', pri: true, keep: true, fn: async () => { err.textContent = ''; try { if (un.value.trim().toLowerCase() !== me.username) await api('username', { username: un.value }); await api('profile', { name: n.value, about: a.value, hue }); $('#sheetOv').hidden = true; } catch (e) { err.textContent = e.message; } } }, { label: 'Cancel' }], w);
 }
 function blockedList() {
   const w = el('div');
@@ -278,21 +294,21 @@ function deleteAccount() {
   sheet('Delete account?', [{ label: 'Delete forever', bad: true, keep: true, fn: async () => { try { await api('delete-account', { password: p.value }); $('#sheetOv').hidden = true; if (es) es.close(); me = null; closeChat(); showAuth('up'); } catch (e) { err.textContent = e.message; } } }, { label: 'Cancel' }], w);
 }
 function contactInfo() {
-  const o = state.active; if (!o || !U(o)) return; const u = U(o); const w = el('div', 'info');
+  const o = state.active; if (!o || !U(o)) return; if (isSelfId(o)) return; const u = U(o); const w = el('div', 'info');
   w.append(avatar(o, 'l'), el('h2', null, u.name), el('p', null, '@' + u.username), el('p', null, u.about || ''), el('p', null, u.online ? 'Online' : u.lastSeen ? 'Last seen ' + fmtD(u.lastSeen) : ''));
   const isB = me.settings.blocked.includes(o);
   sheet(null, [{ label: 'Voice call', fn: () => startCall(o, false) }, { label: 'Video call', fn: () => startCall(o, true) },
-    { label: isB ? 'Unblock' : 'Block', bad: !isB, fn: async () => { const x = await api('block', { id: o, block: !isB }); me.settings.blocked = x.blocked; } }, { label: 'Close' }], w);
+    { label: isB ? 'Unblock' : 'Block', bad: !isB, fn: async () => { const x = await api('block', { id: o, block: !isB }); me.settings.blocked = x.blocked; } }, { label: 'Clear chat for me', bad: true, fn: () => saveSettings({ clearChat: o }) }, { label: 'Close' }], w);
 }
 $('#hInfo').onclick = contactInfo;
 
 /* ---------- chat ---------- */
 function renderHead() {
   if (!state.active || !U(state.active)) return; const o = state.active;
-  $('#hAvW').textContent = ''; $('#hAvW').append(avatar(o, 's')); $('#hNm').textContent = nameOf(o);
+  $('#hAvW').textContent = ''; $('#hAvW').append(avatar(o, 's')); $('#hNm').textContent = dname(o); $('#callBtn').hidden = $('#vcallBtn').hidden = isSelfId(o);
   const sub = $('#hSub'); const typing = Date.now() - (typingFrom[o] || 0) < 4000;
   sub.className = 'sub' + (typing ? ' typing' : '');
-  sub.textContent = typing ? 'typing…' : isOnline(o) ? 'online' : U(o).lastSeen ? 'last seen ' + fmtD(U(o).lastSeen) : '@' + U(o).username;
+  sub.textContent = isSelfId(o) ? 'Notes to self' : typing ? 'typing…' : isOnline(o) ? 'online' : U(o).lastSeen ? 'last seen ' + fmtD(U(o).lastSeen) : '@' + U(o).username;
 }
 function closeChat() {
   state.active = null; state.reply = null; for (const x of ['#hd', '#msgs', '#dock', '#eT', '#eB']) $(x).hidden = true;
@@ -319,15 +335,16 @@ function renderMsgs(scroll) {
   const box = $('#msgs'); if (box.hidden) return;
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 180 || !box.dataset.s;
   box.textContent = ''; let day = '';
-  if (!msgs.length) box.append(el('div', 'chat-empty', 'No messages yet. Say hi 👋'));
-  for (const m of msgs) {
+  const shown = msgs.filter(x => x.ts > clearedAt(state.active));
+  if (!shown.length) box.append(el('div', 'chat-empty', 'No messages yet. Say hi 👋'));
+  for (const m of shown) {
     const d = new Date(m.ts).toDateString();
     if (d !== day) { day = d; box.append(el('div', 'day', new Date(m.ts).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))); }
     const rx = Object.values(m.reacts || {}), mine = m.from === me.id;
     const b = el('div', 'b' + (mine ? ' me' : '') + (m.deleted ? ' del' : '') + (rx.length ? ' hasrx' : ''));
     if (m.reply && !m.deleted) { const q = el('div', 'rq'); q.append(el('b', null, m.reply.name), document.createTextNode(m.reply.text)); b.append(q); }
     b.append(document.createTextNode(m.deleted ? 'This message was deleted' : m.text));
-    const t = el('div', 't'); t.append(el('span', null, fmtT(m.ts))); if (mine && !m.deleted) t.append(el('span', 'tick' + (m.read ? ' rd' : ''), m.read ? '✓✓' : '✓')); b.append(t);
+    const t = el('div', 't'); t.append(el('span', null, fmtT(m.ts))); if (mine && !m.deleted && !isSelfId(state.active)) t.append(el('span', 'tick' + (m.read ? ' rd' : ''), m.read ? '✓✓' : '✓')); b.append(t);
     if (rx.length && !m.deleted) b.append(el('span', 'rx', [...new Set(rx)].join('') + (rx.length > 1 ? ' ' + rx.length : '')));
     if (!m.deleted) b.onclick = () => msgMenu(m); box.append(b);
   }
@@ -372,7 +389,7 @@ function newPC() {
   p.onconnectionstatechange = () => {
     if (!callState) return; const s = p.connectionState;
     if (s === 'connected' && callState.phase !== 'active') { callState.phase = 'active'; callState.t0 = Date.now(); renderCallUI(); }
-    if (s === 'failed') { const n = nameOf(callState.other); sig('end', { reason: 'failed' }); dropCall(); say('The call to ' + n + ' lost its connection. If this keeps happening, the server needs a TURN relay (see the README).'); }
+    if (s === 'failed') { sig('end', { reason: 'failed' }); dropCall(); showEnd('Call failed', 'failed', true, 'The connection was lost. If this keeps happening, the server needs a TURN relay (see the README).'); }
   };
   return p;
 }
@@ -392,7 +409,7 @@ async function startCall(other, video) {
     await pc.setLocalDescription(await pc.createOffer());
     const r = await api('signal', { to: other, callId: id, type: 'invite', data: { video, sdp: pc.localDescription } });
     if (!callState || callState.id !== id) { api('signal', { to: other, callId: id, type: 'end' }).catch(() => { }); return; }
-    if (!r.delivered) { dropCall(); say(r.reason === 'offline' ? nameOf(other) + ' is offline right now. They will see a missed call.' : 'This person can’t be reached.'); return; }
+    if (!r.delivered) { dropCall(); if (r.reason === 'offline') showEnd('Not available', 'declined', true, nameOf(other) + ' is offline right now. They will see a missed call.'); else showEnd('Call failed', 'failed', true, 'This person can’t be reached.'); return; }
     flushOut();
   } catch (e) { dropCall(); say(e.message); }
 }
@@ -406,10 +423,10 @@ async function acceptCall() {
     await pc.setLocalDescription(await pc.createAnswer());
     await api('signal', { to: cs.other, callId: cs.id, type: 'answer', data: { sdp: pc.localDescription } });
     flushOut();
-  } catch (e) { sig('end', { reason: 'error' }); dropCall(); say('Could not connect the call: ' + e.message); }
+  } catch (e) { sig('end', { reason: 'error' }); dropCall(); showEnd('Call failed', 'failed', true, navigator.onLine === false ? 'Check your internet connection and try again.' : e.message); }
 }
-const declineCall = () => { sig('decline', {}); dropCall(); };
-const endCall = reason => { sig('end', { reason }); dropCall(); };
+const declineCall = () => { sig('decline', {}); dropCall(); Ring.sfx('end'); };
+const endCall = reason => { sig('end', { reason }); dropCall(); Ring.sfx('end'); };
 function stopLocal() { if (localStream) localStream.getTracks().forEach(t => t.stop()); localStream = null; }
 function dropCall() {
   clearInterval(callTick); if (pc) { try { pc.close(); } catch (e) { /* */ } } pc = null; stopLocal();
@@ -418,6 +435,7 @@ function dropCall() {
 async function handleSignal({ from, callId, type, data }) {
   if (type === 'invite') {
     if (callState) { api('signal', { to: from, callId, type: 'decline', data: { reason: 'busy' } }).catch(() => { }); return; }
+    if (prefs().dnd) { api('signal', { to: from, callId, type: 'decline', data: { reason: 'dnd' } }).catch(() => { }); return; }
     callState = { id: callId, other: from, video: !!(data && data.video), dir: 'in', phase: 'ringing', offer: data && data.sdp, pending: [] };
     renderCallUI(); try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) { /* */ } return;
   }
@@ -426,13 +444,38 @@ async function handleSignal({ from, callId, type, data }) {
   try {
     if (type === 'answer' && pc) { await pc.setRemoteDescription(data.sdp); await flushPending(); callState.phase = 'connecting'; renderCallUI(); }
     else if (type === 'ice') { if (pc && pc.remoteDescription) await pc.addIceCandidate(data).catch(() => { }); else callState.pending.push(data); }
-    else if (type === 'decline') { const busy = data && data.reason === 'busy'; dropCall(); say(n + (busy ? ' is on another call.' : ' declined the call.')); }
-    else if (type === 'end') { const was = callState.phase; dropCall(); if (data && data.reason === 'noanswer') say(n + ' didn’t answer.'); else if (was === 'active' || was === 'connecting') say('Call ended.'); }
+    else if (type === 'decline') { const busy = data && data.reason === 'busy'; dropCall(); showEnd(busy ? 'Line busy' : 'Call declined', 'declined', true, n + (busy ? ' is on another call.' : ' declined the call.')); }
+    else if (type === 'end') { const was = callState.phase; dropCall(); if (data && data.reason === 'noanswer') showEnd('No answer', 'declined', true, n + ' didn’t answer.'); else if (data && (data.reason === 'failed' || data.reason === 'error')) showEnd('Call failed', 'failed', true, 'The connection was lost.'); else if (was === 'active' || was === 'connecting') showEnd('Call ended', 'end', false, n); else Ring.sfx('end'); }
   } catch (e) { console.error(e); }
 }
+
+const Ring=(()=>{let ctx=null,tm=null,mode=null;
+  const unlock=()=>{try{ctx=ctx||new(window.AudioContext||window.webkitAudioContext)();if(ctx.state!=='running')ctx.resume()}catch(e){}};
+  ['pointerdown','touchstart','keydown','click'].forEach(e=>addEventListener(e,unlock,{passive:true}));
+  function tone(f,t,d,v){const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.02);g.gain.setValueAtTime(v,t+d-.05);g.gain.linearRampToValueAtTime(0,t+d);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+d+.02)}
+  function once(){if(!ctx||ctx.state!=='running')return;const t=ctx.currentTime+.02;
+    if(mode==='in'){for(let k=0;k<2;k++){const s=t+k*.5;for(let j=0;j<4;j++){tone(j%2?1046:784,s+j*.1,.09,.16)}}}
+    else if(mode==='out'){tone(440,t,1,.1);tone(480,t,1,.1)}
+    if(mode==='in'&&navigator.vibrate)try{navigator.vibrate([300,150,300])}catch(e){}}
+  const DT={'1':[697,1209],'2':[697,1336],'3':[697,1477],'4':[770,1209],'5':[770,1336],'6':[770,1477],'7':[852,1209],'8':[852,1336],'9':[852,1477],'*':[941,1209],'0':[941,1336],'#':[941,1477]};
+  function sfx(k){unlock();if(!ctx||ctx.state!=='running')return;const t=ctx.currentTime+.02;
+    if(k==='end'){tone(520,t,.14,.16);tone(390,t+.18,.14,.16);tone(290,t+.36,.24,.16)}
+    else if(k==='declined'){for(let i=0;i<3;i++){tone(480,t+i*.5,.25,.13);tone(620,t+i*.5,.25,.13)}}
+    else if(k==='failed'){tone(660,t,.16,.16);tone(520,t+.2,.16,.16);tone(380,t+.4,.16,.16);tone(260,t+.6,.4,.16)}
+    else if(DT[k]){tone(DT[k][0],t,.14,.09);tone(DT[k][1],t,.14,.09)}}
+  return{sfx,set(m){if(m===mode)return;mode=m;clearInterval(tm);tm=null;if(!m)return;unlock();once();tm=setInterval(once,m==='in'?2200:3000)}}})();
+let endHide = null;
+function showEnd(text, sound, bad, sub) {
+  clearTimeout(endHide); Ring.set(null); Ring.sfx(sound); const ov = $('#callOv'), card = $('#callCard'); ov.hidden = false; card.className = 'call glass end' + (bad ? ' bad' : '');
+  const kids = [el('div', 'big', bad ? '⚠️' : '📞'), el('h2', null, text)]; if (sub) kids.push(el('p', null, sub)); card.replaceChildren(...kids);
+  endHide = setTimeout(() => { endHide = null; if (!callState) ov.hidden = true; }, 2600);
+}
+addEventListener('offline', () => { if (callState && me) { const n = nameOf(callState.other); dropCall(); showEnd('Call failed', 'failed', true, 'Check your internet connection and try again.'); } });
 function renderCallUI() {
   const ov = $('#callOv'), card = $('#callCard');
-  if (!callState || !me) { ov.hidden = true; card.textContent = ''; return; }
+  Ring.set(callState && me ? (callState.phase === 'ringing' ? 'in' : callState.phase === 'calling' ? 'out' : null) : null);
+  if (!callState || !me) { if (!endHide) { ov.hidden = true; card.textContent = ''; } return; }
+  clearTimeout(endHide); endHide = null;
   const cs = callState, live = cs.phase === 'active';
   ov.hidden = false; card.className = 'call glass' + (cs.phase === 'calling' || cs.phase === 'ringing' ? ' ring' : '') + (cs.video ? ' vid' : '') + (live ? ' live' : '');
   rv.classList.toggle('hid', !cs.video || !rv.srcObject);
@@ -449,6 +492,14 @@ function renderCallUI() {
       if (cs.video) acts.append(btn('gl' + (cs.camOff ? ' act' : ''), () => { cs.camOff = !cs.camOff; if (localStream) localStream.getVideoTracks().forEach(t => { t.enabled = !cs.camOff; }); renderCallUI(); }, cs.camOff ? 'Camera on' : 'Camera off', cs.camOff ? 'video+slash' : 'video'));
     }
     acts.append(btn('no hang', () => endCall('hangup'), 'End call', 'phone'));
+    if (live) {
+      const kb = btn('gl' + (cs.pad ? ' act' : ''), () => { cs.pad = !cs.pad; renderCallUI(); }, cs.pad ? 'Hide keypad' : 'Keypad', 'phone'); kb.textContent = '⌨️'; acts.insertBefore(kb, acts.lastChild);
+    }
+  }
+  if (live && cs.pad) {
+    const d = el('div', 'dig', cs.dig || '\u00a0'), pad = el('div', 'pad');
+    for (const k of '123456789*0#') { const b = el('button', null, k); b.type = 'button'; b.onclick = () => { cs.dig = ((cs.dig || '') + k).slice(-18); d.textContent = cs.dig; Ring.sfx(k); try { const sn = pc && pc.getSenders().find(x => x.track && x.track.kind === 'audio'); if (sn && sn.dtmf) sn.dtmf.insertDTMF(k, 120, 60); } catch (e) { /* */ } }; pad.append(b); }
+    kids.push(d, pad);
   }
   kids.push(acts);
   card.replaceChildren(...kids); rv.play().catch(() => { }); lv.play().catch(() => { });
@@ -484,3 +535,27 @@ addEventListener('error', e => { const b = $('#boot'); if (b && !$('#app').hidde
   try { await start(); }
   catch (e) { if (e.status === 401) showAuth('up'); else { $('#boot').textContent = 'Could not reach the server. ' + e.message; } }
 })();
+
+
+const EMOJIS=Array.from('😀😃😄😁😆😅😂🤣😊🙂😉😍🥰😘😋😎🤩🥳😏😒😞😔😢😭😤😡🥺😱😴🤔🙄😬🤗🤫🤭😇🤪😜🤐👍👎👌✌️🤞🤝👏🙌🙏💪👋🤙👀❤️🧡💛💚💙💜🖤💔💕🔥✨🎉🎂🎁🌹☀️🌙⭐🍕🍔🍟🍣🍩☕🍺⚽🏀🎮🎵📷🚗✈️🏠💯✅❌❓❗'.replace(/\uFE0F/g,'')).filter(x=>x.trim());
+(function(){const p=document.getElementById('emp'),btn=document.getElementById('emjBtn'),inp=document.getElementById('txt');if(!p||!btn)return;
+  for(const e of EMOJIS){const b=document.createElement('button');b.type='button';b.textContent=e;b.onmousedown=ev=>ev.preventDefault();b.onclick=()=>{const s=inp.selectionStart==null?inp.value.length:inp.selectionStart,t=inp.selectionEnd==null?s:inp.selectionEnd;inp.value=inp.value.slice(0,s)+e+inp.value.slice(t);const c=s+e.length;try{inp.setSelectionRange(c,c)}catch(x){}inp.dispatchEvent(new Event('input'))};p.append(b)}
+  btn.onmousedown=ev=>ev.preventDefault();btn.onclick=()=>{p.hidden=!p.hidden;btn.textContent=p.hidden?'😊':'⌨️'};
+  document.getElementById('comp').addEventListener('submit',()=>{p.hidden=true;btn.textContent='😊'});
+})();
+
+const TOUR = [['👋', 'Welcome to Chatterbox', 'Chat and call people you know. Here is a 30-second tour.'],
+['🔎', 'Find people', 'Open People and search by name or @username. Everyone who signs up on this site shows up. Send them the link so they can make an account.'],
+['💬', 'Send messages', 'Tap a message to reply, react or delete it for everyone. Two ticks mean sent and read. Tap a name at the top of a chat for their info, to clear the chat or to block them.'],
+['📞', 'Calls', 'Tap the phone or camera in a chat for a voice or video call. Allow the mic and camera when your browser asks. Mute, keypad and a ring tone are built in.'],
+['⚙️', 'Make it yours', 'In Me you can change your username, theme, text size, privacy, do not disturb and blocked people. You can replay this tour there any time.']];
+let tourI = 0;
+function startTour(i) { tourI = i || 0; renderTour(); $('#tourOv').hidden = false; }
+function endTour() { $('#tourOv').hidden = true; }
+function renderTour() {
+  const [e, t, d] = TOUR[tourI], box = $('#tour'); box.textContent = ''; const w = el('div', 'tour'); w.append(el('div', 'big', e), el('h3', null, t), el('p', null, d));
+  const dots = el('div', 'dots'); TOUR.forEach((_, k) => dots.append(el('i', k === tourI ? 'on' : ''))); w.append(dots); box.append(w);
+  const last = tourI === TOUR.length - 1; const nx = el('button', 'btn pri', last ? 'Get started' : 'Next'); nx.onclick = () => { if (last) endTour(); else { tourI++; renderTour(); } }; box.append(nx);
+  if (tourI > 0) { const bk = el('button', 'btn', 'Back'); bk.onclick = () => { tourI--; renderTour(); }; box.append(bk); }
+  if (!last) { const sk = el('button', 'btn', 'Skip'); sk.onclick = endTour; box.append(sk); }
+}

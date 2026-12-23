@@ -59,13 +59,15 @@
   <div class="msgs" id="msgs" hidden></div>
   <div class="edge et" id="eT" hidden></div><div class="edge eb" id="eB" hidden></div>
   <div class="dock" id="dock" hidden>
+    <div class="emp glass" id="emp" hidden></div>
     <div class="rpl glass" id="rpl" hidden><div id="rplT"></div><button class="circ" style="width:28px;height:28px" id="rplX" aria-label="Cancel reply">✕</button></div>
-    <form class="comp glass" id="comp"><input id="txt" autocomplete="off" placeholder="Message" maxlength="2000" enterkeyhint="send"><button class="send" aria-label="Send"><svg class="ic" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></form>
+    <form class="comp glass" id="comp"><button type="button" class="emj" id="emjBtn" aria-label="Emoji">😊</button><input id="txt" autocomplete="off" placeholder="Message" maxlength="2000" enterkeyhint="send"><button class="send" aria-label="Send"><svg class="ic" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></form>
   </div>
 </main>
 </div>
 
 <div class="ov" id="sheetOv" hidden><div class="sheet glass" id="sheet"></div></div>
+<div class="ov" id="tourOv" hidden><div class="sheet glass" id="tour"></div></div>
 <div class="ov" id="callOv" hidden><div class="call glass" id="callCard"></div></div>
 
 <script src="app.js"></script>
