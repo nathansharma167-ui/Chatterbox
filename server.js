@@ -5,7 +5,8 @@ const http = require('http'), fs = require('fs'), path = require('path'), crypto
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const PUBLIC = path.join(__dirname, 'public');
+const PUBLIC = __dirname;
+const PRIVATE = new Set(['server.js', 'package.json', 'package-lock.json', 'README.md', 'data']);
 const RING_MS = 45000;
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const DB_FILE = path.join(DATA_DIR, 'db.json');
@@ -52,7 +53,7 @@ function pub(u) {
 const unreadOf = (chat, uid) => (db.messages[chat] || []).filter(m => m.to === uid && !m.seen && !m.deleted).length;
 function convoOf(chat, uid) {
   const list = db.messages[chat]; if (!list || !list.length) return null;
-  const last = list[list.length - 1], other = last.from === uid ? last.to : last.from;
+  const last = list[list.length - 1], other = (last.from === uid || last.from === 'echo') ? last.to : last.from;
   if (!db.users[other]) return null;
   return { id: chat, other, last: last.deleted ? 'This message was deleted' : last.text, lastAt: last.ts, lastFrom: last.from, unread: unreadOf(chat, uid) };
 }
@@ -138,7 +139,7 @@ const priv = {
   },
   async 'POST /api/send'(req, res, b, u) {
     const to = b.to, text = str(b.text, 2000);
-    if (!isId(to) || !db.users[to] || to === u.id) return bad(res, 'Unknown user');
+    if (!isId(to) || !db.users[to]) return bad(res, 'Unknown user');
     if (!text) return bad(res, 'Empty message');
     if (blocked(u.id, to)) return bad(res, "You can't message this person.", 403);
     const chat = chatId(u.id, to);
@@ -146,6 +147,13 @@ const priv = {
     if (b.reply && typeof b.reply === 'object') m.reply = { name: str(b.reply.name, 40), text: str(b.reply.text, 80) };
     (db.messages[chat] = db.messages[chat] || []).push(m); save();
     const { seen, ...out } = m;
+    if (to === u.id) {
+      m.seen = true; m.read = true; out.read = true;
+      const e = { id: rid(6), chat, from: 'echo', to: u.id, text, ts: m.ts + 1, reply: null, reacts: {}, deleted: false, read: true, seen: true };
+      db.messages[chat].push(e); save();
+      send(u.id, 'msg', { m: out, unread: 0 }); send(u.id, 'msg', { m: e, unread: 0 });
+      return json(res, 200, { m: out });
+    }
     send(u.id, 'msg', { m: out, unread: 0 }); send(to, 'msg', { m: out, unread: unreadOf(chat, to) });
     json(res, 200, { m: out });
   },
@@ -262,7 +270,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 function serveStatic(req, res, url) {
   let p = decodeURIComponent(url.pathname); if (p.endsWith('/')) p += 'index.html';
   const file = path.normalize(path.join(PUBLIC, p));
-  if (!file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
+  if (!file.startsWith(PUBLIC + path.sep) || PRIVATE.has(path.relative(PUBLIC, file).split(path.sep)[0])) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
