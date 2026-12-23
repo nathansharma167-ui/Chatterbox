@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f7bff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chatterbox">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<title>Chatterbox</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="orbs" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<div id="boot" style="position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px;font-weight:600;z-index:20;pointer-events:none">Loading Chatterbox…</div>
+
+<div id="auth" hidden><div class="acard glass">
+  <div class="logo"><svg class="ic" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/></svg></div>
+  <h1>Chatterbox</h1><p class="tag">Chat, voice and video calls with people you know.</p>
+  <div class="seg"><button id="sgUp" class="on" type="button">Sign up</button><button id="sgIn" type="button">Log in</button></div>
+  <form id="upForm">
+    <label class="lbl" for="fName">Name</label><input class="fld" id="fName" maxlength="40" required placeholder="Your name" autocomplete="name">
+    <label class="lbl" for="fUser">Username</label><input class="fld" id="fUser" maxlength="20" required placeholder="letters, numbers, underscore" autocapitalize="none" autocorrect="off" autocomplete="username">
+    <label class="lbl" for="fPass">Password</label><input class="fld" id="fPass" type="password" minlength="8" maxlength="100" required placeholder="At least 8 characters" autocomplete="new-password">
+    <label class="lbl" for="fAbout">About</label><input class="fld" id="fAbout" maxlength="80" placeholder="Hey there! I am using Chatterbox">
+    <span class="lbl">Avatar colour</span><div class="swatches" id="sws"></div>
+    <div class="err" id="upErr" role="alert"></div>
+    <button class="btn pri" style="width:100%;margin-top:12px" id="upBtn">Create account</button>
+  </form>
+  <form id="inForm" hidden>
+    <label class="lbl" for="lUser">Username</label><input class="fld" id="lUser" required autocapitalize="none" autocorrect="off" autocomplete="username">
+    <label class="lbl" for="lPass">Password</label><input class="fld" id="lPass" type="password" required autocomplete="current-password">
+    <div class="err" id="inErr" role="alert"></div>
+    <button class="btn pri" style="width:100%;margin-top:12px" id="inBtn">Log in</button>
+  </form>
+</div></div>
+
+<div id="app" hidden>
+<aside id="side" class="pane">
+  <div class="hdr"><h1 id="ttl">Chats</h1><button class="circ" id="newBtn" aria-label="New chat"><svg class="ic" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg></button></div>
+  <div class="srch" id="srch"><input id="q" placeholder="Search" autocomplete="off" autocapitalize="none"></div>
+  <div class="list" id="list"></div>
+  <div class="edge eb"></div>
+  <nav class="tabbar glass" id="tabs"></nav>
+</aside>
+<main id="main" class="pane">
+  <div class="ph" id="ph"><div class="logo" style="width:80px;height:80px"><svg class="ic" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z"/></svg></div><h2>Chatterbox</h2><p>Select a chat, or start a new one from People.</p></div>
+  <div class="hd glass" id="hd" hidden>
+    <button class="circ back" id="back" aria-label="Back"><svg class="ic" viewBox="0 0 24 24"><path d="M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z"/></svg></button>
+    <button id="hInfo" style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:left"><span id="hAvW"></span><span class="mid"><div class="nm" id="hNm"></div><div class="sub" id="hSub"></div></span></button>
+    <button class="circ" id="vcallBtn" aria-label="Video call"></button>
+    <button class="circ" id="callBtn" aria-label="Voice call"></button>
+  </div>
+  <div class="msgs" id="msgs" hidden></div>
+  <div class="edge et" id="eT" hidden></div><div class="edge eb" id="eB" hidden></div>
+  <div class="dock" id="dock" hidden>
+    <div class="rpl glass" id="rpl" hidden><div id="rplT"></div><button class="circ" style="width:28px;height:28px" id="rplX" aria-label="Cancel reply">✕</button></div>
+    <form class="comp glass" id="comp"><input id="txt" autocomplete="off" placeholder="Message" maxlength="2000" enterkeyhint="send"><button class="send" aria-label="Send"><svg class="ic" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></form>
+  </div>
+</main>
+</div>
+
+<div class="ov" id="sheetOv" hidden><div class="sheet glass" id="sheet"></div></div>
+<div class="ov" id="callOv" hidden><div class="call glass" id="callCard"></div></div>
+
+<script src="app.js"></script>
+</body>
+</html>

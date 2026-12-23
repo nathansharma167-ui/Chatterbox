@@ -1,0 +1,8 @@
+{
+  "name": "chatterbox",
+  "version": "1.0.0",
+  "description": "WhatsApp-style chat with voice and video calls. No dependencies.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}

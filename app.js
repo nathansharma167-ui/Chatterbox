@@ -1,0 +1,486 @@
+'use strict';
+/* Chatterbox client: REST + Server-Sent Events for chat, WebRTC for voice and video calls. */
+const $ = s => document.querySelector(s);
+const PATHS = {
+  chat: 'M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2z',
+  phone: 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .57 3.6 1 1 0 0 1-.25 1z',
+  video: 'M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11z',
+  people: 'M16 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3zM8 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm0 2c-2.3 0-7 1.2-7 3.5V19h14v-2.5C15 14.2 10.3 13 8 13zm8 0c-.3 0-.6 0-1 .1 1.2.8 2 2 2 3.4V19h6v-2.5c0-2.3-4.7-3.5-7-3.5z',
+  me: 'M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z',
+  mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z',
+  slash: 'M3.3 4.7 4.7 3.3 20.7 19.3 19.3 20.7z'
+};
+const ic = n => '<svg class="ic" viewBox="0 0 24 24">' + n.split('+').map(k => '<path d="' + PATHS[k] + '"/>').join('') + '</svg>';
+const COLORS = [210, 260, 320, 10, 35, 150, 185];
+const state = { tab: 'chats', active: null, reply: null };
+let me = null, users = new Map(), convos = new Map(), calls = new Map(), msgs = [], cfg = { iceServers: [] };
+let es = null, connectedOnce = false, color = 210, authMode = 'up';
+const typingFrom = {};
+
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const cid = (a, b) => [a, b].sort().join('_');
+const rid16 = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+const U = id => users.get(id);
+const nameOf = id => (U(id) && U(id).name) || 'Someone';
+const isOnline = id => !!(U(id) && U(id).online);
+function avatar(id, cls) {
+  const u = U(id), a = el('div', 'av' + (cls ? ' ' + cls : ''), (nameOf(id)[0] || '?').toUpperCase());
+  const h = u ? u.hue : 210;
+  a.style.background = 'linear-gradient(145deg,hsl(' + h + ',75%,62%),hsl(' + ((h + 40) % 360) + ',65%,45%))';
+  if (isOnline(id) && (!me || id !== me.id)) a.append(el('span', 'on'));
+  return a;
+}
+const fmtT = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtD = t => {
+  const d = new Date(t), n = new Date();
+  if (d.toDateString() === n.toDateString()) return fmtT(t);
+  const y = new Date(n - 864e5);
+  return d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+};
+const durS = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+async function api(path, body) {
+  const post = body !== undefined;
+  const r = await fetch('/api/' + path, { method: post ? 'POST' : 'GET', headers: post ? { 'Content-Type': 'application/json' } : undefined, body: post ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+  let j = {}; try { j = await r.json(); } catch (e) { /* empty */ }
+  if (!r.ok) {
+    if (r.status === 401 && me && path !== 'login' && path !== 'delete-account' && path !== 'password') { sessionLost(); }
+    const e = new Error(j.error || ('Error ' + r.status)); e.status = r.status; throw e;
+  }
+  return j;
+}
+function sheet(title, items, extra) {
+  const s = $('#sheet'); s.textContent = '';
+  if (title) s.append(el('h3', null, title));
+  if (extra) s.append(extra);
+  for (const it of items) {
+    const b = el('button', 'btn' + (it.bad ? ' bad' : '') + (it.pri ? ' pri' : ''), it.label);
+    b.onclick = async () => { if (it.keep) { await it.fn(); return; } $('#sheetOv').hidden = true; if (it.fn) it.fn(); };
+    s.append(b);
+  }
+  $('#sheetOv').hidden = false;
+}
+$('#sheetOv').onclick = e => { if (e.target.id === 'sheetOv') e.target.hidden = true; };
+const say = t => sheet(t, [{ label: 'OK' }]);
+function swatches(box, get, set) {
+  box.textContent = '';
+  for (const h of COLORS) {
+    const b = el('button', 'sw' + (h === get() ? ' on' : '')); b.type = 'button';
+    b.style.background = 'hsl(' + h + ',75%,55%)'; b.setAttribute('aria-label', 'Colour ' + h);
+    b.onclick = () => { set(h); swatches(box, get, set); }; box.append(b);
+  }
+}
+
+/* ---------- theme ---------- */
+function applyTheme() {
+  let t = 'auto'; try { t = localStorage.getItem('cb_theme') || 'auto'; } catch (e) { /* */ }
+  const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches);
+  document.documentElement.classList.toggle('dark', dark);
+}
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change', applyTheme);
+const getTheme = () => { try { return localStorage.getItem('cb_theme') || 'auto'; } catch (e) { return 'auto'; } };
+
+/* ---------- auth ---------- */
+function showAuth(mode) {
+  $('#boot').hidden = true; $('#app').hidden = true; $('#auth').hidden = false;
+  swatches($('#sws'), () => color, h => { color = h; }); setMode(mode || authMode);
+}
+function setMode(m) {
+  authMode = m; $('#sgUp').classList.toggle('on', m === 'up'); $('#sgIn').classList.toggle('on', m === 'in');
+  $('#upForm').hidden = m !== 'up'; $('#inForm').hidden = m !== 'in';
+}
+$('#sgUp').onclick = () => setMode('up'); $('#sgIn').onclick = () => setMode('in');
+$('#upForm').onsubmit = async e => {
+  e.preventDefault(); const err = $('#upErr'); err.textContent = ''; $('#upBtn').disabled = true;
+  try {
+    await api('signup', { name: $('#fName').value, username: $('#fUser').value, password: $('#fPass').value, about: $('#fAbout').value, hue: color });
+    $('#fPass').value = ''; await start();
+  } catch (x) { err.textContent = x.message; } finally { $('#upBtn').disabled = false; }
+};
+$('#inForm').onsubmit = async e => {
+  e.preventDefault(); const err = $('#inErr'); err.textContent = ''; $('#inBtn').disabled = true;
+  try { await api('login', { username: $('#lUser').value, password: $('#lPass').value }); $('#lPass').value = ''; await start(); }
+  catch (x) { err.textContent = x.message; } finally { $('#inBtn').disabled = false; }
+};
+function sessionLost() { if (es) es.close(); me = null; dropCall(); closeChat(); showAuth('in'); }
+async function logout() { try { await api('logout', {}); } catch (e) { /* */ } if (es) es.close(); me = null; dropCall(); closeChat(); state.tab = 'chats'; showAuth('in'); }
+
+/* ---------- data ---------- */
+function load(d) {
+  me = d.me; users = new Map(d.users.map(u => [u.id, u])); users.set(me.id, Object.assign({}, users.get(me.id), { online: true }));
+  convos = new Map(d.convos.map(c => [c.id, c])); calls = new Map(d.calls.map(c => [c.id, c])); cfg.iceServers = d.iceServers || [];
+}
+async function start() {
+  const d = await api('bootstrap'); load(d); enter(); connect();
+}
+async function resync() {
+  try { const d = await api('bootstrap'); load(d); renderTabs(); renderAll(); if (state.active) { const r = await api('chat?with=' + state.active); msgs = r.messages; renderMsgs(true); ack(); } } catch (e) { /* */ }
+}
+function totalUnread() { let n = 0; for (const c of convos.values()) n += c.unread || 0; return n; }
+function title() { const n = totalUnread(); document.title = (n ? '(' + n + ') ' : '') + 'Chatterbox'; }
+
+function connect() {
+  if (es) es.close();
+  es = new EventSource('/api/events');
+  const on = (n, f) => es.addEventListener(n, ev => { try { f(JSON.parse(ev.data)); } catch (x) { console.error(x); } });
+  es.onopen = () => { if (connectedOnce) resync(); connectedOnce = true; };
+  on('msg', ({ m, unread }) => {
+    addMsg(m); const other = m.from === me.id ? m.to : m.from;
+    const c = Object.assign({ id: m.chat, other, unread: 0 }, convos.get(m.chat), { other, last: m.text, lastAt: m.ts, lastFrom: m.from, unread });
+    convos.set(m.chat, c); if (m.from !== me.id) delete typingFrom[m.from];
+    if (state.active === other && m.to === me.id) ack(); else { renderTabs(); renderList(); }
+    renderHead(); title();
+  });
+  on('msgup', ({ m, unread }) => {
+    const i = msgs.findIndex(x => x.id === m.id); if (i >= 0) { msgs[i] = m; renderMsgs(); }
+    const c = convos.get(m.chat); if (c) { if (c.lastAt === m.ts && m.deleted) c.last = 'This message was deleted'; c.unread = unread; renderList(); renderTabs(); title(); }
+  });
+  on('convo', ({ chat, unread }) => { const c = convos.get(chat); if (c) { c.unread = unread; renderTabs(); renderList(); title(); } });
+  on('presence', p => { const u = U(p.id); if (u) { u.online = p.online; u.lastSeen = p.lastSeen; renderList(); renderHead(); } });
+  on('user', ({ user }) => { users.set(user.id, Object.assign({}, U(user.id), user)); if (me && user.id === me.id) { Object.assign(me, { name: user.name, about: user.about, hue: user.hue }); users.get(me.id).online = true; } renderList(); renderHead(); });
+  on('userx', ({ id }) => { users.delete(id); for (const [k, c] of [...convos]) if (c.other === id) convos.delete(k); if (state.active === id) closeChat(); renderList(); });
+  on('typing', ({ from }) => { typingFrom[from] = Date.now(); renderHead(); setTimeout(renderHead, 4200); });
+  on('signal', handleSignal);
+  on('call', ({ call }) => {
+    calls.set(call.id, call);
+    if (callState && callState.id === call.id && callState.dir === 'in' && callState.phase === 'ringing' && call.state !== 'ringing') dropCall();
+    if (state.tab === 'calls') renderList();
+  });
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me && es && es.readyState === 2) connect(); });
+
+/* ---------- shell ---------- */
+function enter() {
+  $('#boot').hidden = true; $('#auth').hidden = true; $('#app').hidden = false;
+  $('#vcallBtn').innerHTML = ic('video'); $('#callBtn').innerHTML = ic('phone');
+  renderTabs(); renderAll(); title();
+}
+const TABS = [['chats', 'Chats', 'chat'], ['calls', 'Calls', 'phone'], ['people', 'People', 'people'], ['me', 'Me', 'me']];
+let tabsBuilt = false;
+function renderTabs() {
+  const t = $('#tabs');
+  if (!tabsBuilt) {
+    tabsBuilt = true; const ln = el('span', 'lens'); ln.id = 'lens'; t.append(ln);
+    for (const [k, l, i] of TABS) { const b = el('button'); b.dataset.k = k; b.innerHTML = ic(i); b.append(el('span', null, l)); b.onclick = () => { state.tab = k; $('#q').value = ''; renderTabs(); renderAll(); }; t.append(b); }
+  }
+  const hasU = totalUnread() > 0;
+  for (const b of t.querySelectorAll('button')) {
+    b.classList.toggle('on', b.dataset.k === state.tab); const d = b.querySelector('.bd');
+    if (b.dataset.k === 'chats') { if (hasU && !d) b.append(el('span', 'bd')); if (!hasU && d) d.remove(); }
+  }
+  placeLens();
+}
+function placeLens() {
+  const b = document.querySelector('#tabs button.on'), l = $('#lens'); if (!b || !l || !b.offsetWidth) return;
+  const was = l.dataset.p; l.style.width = b.offsetWidth + 'px'; l.style.transform = 'translateX(' + b.offsetLeft + 'px)';
+  if (was && was !== state.tab) { l.classList.remove('mv'); void l.offsetWidth; l.classList.add('mv'); } l.dataset.p = state.tab;
+}
+addEventListener('resize', placeLens);
+function renderAll() {
+  if (!me) return;
+  $('#ttl').textContent = { chats: 'Chats', calls: 'Calls', people: 'People', me: 'Me' }[state.tab];
+  $('#srch').hidden = state.tab === 'me' || state.tab === 'calls';
+  $('#q').placeholder = state.tab === 'people' ? 'Search name or @username' : 'Search chats';
+  $('#newBtn').hidden = state.tab === 'me'; renderList(); renderHead(); renderCallUI();
+}
+$('#q').oninput = renderList;
+$('#newBtn').onclick = () => { state.tab = 'people'; renderTabs(); renderAll(); $('#q').focus(); };
+
+/* ---------- lists ---------- */
+function renderList() {
+  if (!me) return;
+  const L = $('#list'); L.textContent = ''; const q = $('#q').value.trim().toLowerCase().replace(/^@/, '');
+  if (state.tab === 'chats') {
+    let rows = [...convos.values()].filter(c => c.lastAt && U(c.other)).sort((a, b) => b.lastAt - a.lastAt);
+    if (q) rows = rows.filter(c => nameOf(c.other).toLowerCase().includes(q));
+    if (!rows.length) {
+      const e = el('div', 'empty'); e.append(el('p', null, q ? 'No matching chats.' : 'No chats yet.'));
+      if (!q) { const b = el('button', 'btn pri', 'Find people'); b.onclick = () => $('#newBtn').click(); e.append(b); } L.append(e); return;
+    }
+    for (const c of rows) {
+      const r = el('button', 'row' + (state.active === c.other ? ' sel' : '')); r.append(avatar(c.other));
+      const m = el('div', 'mid'); m.append(el('div', 'nm', nameOf(c.other)), el('div', 'sub', (c.lastFrom === me.id ? 'You: ' : '') + c.last));
+      const mt = el('div', 'meta'); mt.append(el('div', 'tm', fmtD(c.lastAt))); if (c.unread) mt.append(el('div', 'dot', String(c.unread)));
+      r.append(m, mt); r.onclick = () => openChat(c.other); L.append(r);
+    }
+  } else if (state.tab === 'calls') {
+    const rows = [...calls.values()].sort((a, b) => b.ts - a.ts).slice(0, 60);
+    if (!rows.length) { L.append(el('div', 'empty', 'No calls yet. Open a chat and tap the phone or video button.')); return; }
+    for (const c of rows) {
+      const out = c.from === me.id, o = out ? c.to : c.from; if (!U(o)) continue;
+      const missed = !out && c.state === 'missed';
+      const st = c.answeredAt ? 'Answered' + (c.endedAt ? ' · ' + durS(c.endedAt - c.answeredAt) : '') : c.state === 'declined' ? 'Declined' : c.state === 'ringing' ? 'Ringing' : out ? 'No answer' : 'Missed';
+      const r = el('button', 'row'); r.append(avatar(o)); const m = el('div', 'mid');
+      m.append(el('div', 'nm' + (missed ? ' bad' : ''), nameOf(o)), el('div', 'sub' + (missed ? ' bad' : ''), (out ? '↗ ' : '↙ ') + (c.video ? 'Video' : 'Voice') + ' · ' + st));
+      r.append(m, el('div', 'tm', fmtD(c.ts))); r.onclick = () => startCall(o, c.video); L.append(r);
+    }
+  } else if (state.tab === 'people') {
+    let rows = [...users.values()].filter(p => p.id !== me.id);
+    if (q) rows = rows.filter(p => (p.name || '').toLowerCase().includes(q) || (p.username || '').includes(q));
+    rows.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    if (!rows.length) { L.append(el('div', 'empty', q ? 'No registered user matches that.' : 'No one else has signed up yet. Share this site and they will appear here after they create an account.')); return; }
+    for (const p of rows) {
+      const r = el('button', 'row'); r.append(avatar(p.id)); const m = el('div', 'mid');
+      m.append(el('div', 'nm', p.name), el('div', 'sub', '@' + p.username + ' · ' + (p.about || ''))); r.append(m);
+      r.onclick = () => { state.tab = 'chats'; renderTabs(); renderAll(); openChat(p.id); }; L.append(r);
+    }
+  } else renderMe(L);
+}
+
+/* ---------- me / settings ---------- */
+function toggle(on, fn) { const l = el('label', 'tgl'), i = el('input'); i.type = 'checkbox'; i.checked = on; i.onchange = () => fn(i.checked); l.append(i, el('i')); return l; }
+function srow(label, right, fn, cls) { const r = el(fn ? 'button' : 'div', 'sr' + (cls ? ' ' + cls : '')); r.append(el('div', 'mid', label)); if (right) r.append(right); if (fn) r.onclick = fn; return r; }
+function group(title, rows) { const g = el('div', 'sg'); if (title) g.append(el('h4', null, title)); rows.forEach(r => g.append(r)); return g; }
+function renderMe(L) {
+  const card = el('button', 'sg prof row'); card.append(avatar(me.id, 'l'));
+  const m = el('div', 'mid'); m.append(el('div', 'nm', me.name), el('div', 'sub', '@' + me.username), el('div', 'sub', me.about)); card.append(m, el('span', 'v', 'Edit')); card.onclick = editProfile; L.append(card);
+  const seg = el('div', 'seg sm');
+  for (const [k, l] of [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']]) {
+    const b = el('button', getTheme() === k ? 'on' : '', l); b.type = 'button';
+    b.onclick = () => { try { localStorage.setItem('cb_theme', k); } catch (e) { /* */ } applyTheme(); renderList(); }; seg.append(b);
+  }
+  let solid = false; try { solid = localStorage.getItem('cb_solid') === '1'; } catch (e) { /* */ }
+  L.append(group('Appearance', [srow('Theme', seg), srow('Reduce glass effects', toggle(solid, on => { try { localStorage.setItem('cb_solid', on ? '1' : '0'); } catch (e) { /* */ } document.documentElement.classList.toggle('solid', on); }))]));
+  const s = me.settings;
+  L.append(group('Privacy', [
+    srow('Show online status and last seen', toggle(!s.hideSeen, on => saveSettings({ hideSeen: !on }))),
+    srow('Read receipts', toggle(!s.noReceipts, on => saveSettings({ noReceipts: !on }))),
+    srow('Blocked people', el('span', 'v', s.blocked.length ? String(s.blocked.length) : 'None'), blockedList)
+  ]));
+  L.append(group('Account', [srow('Change password', null, changePassword), srow('Log out', null, logout), srow('Delete account', null, deleteAccount, 'bad')]));
+  L.append(group('About', [srow('Chatterbox 1.0', el('span', 'v', 'Calls are peer to peer')), srow('Messages are stored on the server that hosts this app.', null)]));
+}
+async function saveSettings(p) { try { const r = await api('settings', p); me.settings = r.settings; } catch (e) { say(e.message); } renderList(); }
+function editProfile() {
+  let hue = me.hue; const w = el('div'); const n = el('input', 'fld'); n.value = me.name; n.maxLength = 40; n.placeholder = 'Name';
+  const a = el('input', 'fld'); a.value = me.about || ''; a.maxLength = 80; a.placeholder = 'About'; a.style.marginTop = '8px';
+  const sw = el('div', 'swatches'); sw.style.margin = '12px 0 4px'; swatches(sw, () => hue, h => { hue = h; }); w.append(n, a, sw);
+  sheet('Edit profile', [{ label: 'Save', pri: true, fn: async () => { try { await api('profile', { name: n.value, about: a.value, hue }); } catch (e) { say(e.message); } } }, { label: 'Cancel' }], w);
+}
+function blockedList() {
+  const w = el('div');
+  const ids = me.settings.blocked.filter(id => U(id));
+  if (!ids.length) w.append(el('div', 'empty', 'You haven’t blocked anyone.'));
+  for (const id of ids) {
+    const r = el('div', 'sr'); r.append(avatar(id, 's')); r.append(el('div', 'mid', nameOf(id)));
+    const b = el('button', 'btn', 'Unblock'); b.onclick = async () => { const x = await api('block', { id, block: false }); me.settings.blocked = x.blocked; $('#sheetOv').hidden = true; renderList(); }; r.append(b); w.append(r);
+  }
+  sheet('Blocked people', [{ label: 'Done' }], w);
+}
+function changePassword() {
+  const w = el('div'), o = el('input', 'fld'), n = el('input', 'fld'), err = el('div', 'err');
+  o.type = n.type = 'password'; o.placeholder = 'Current password'; n.placeholder = 'New password (8+ characters)'; n.style.marginTop = '8px'; o.autocomplete = 'current-password'; n.autocomplete = 'new-password'; w.append(o, n, err);
+  sheet('Change password', [{ label: 'Update', pri: true, keep: true, fn: async () => { try { await api('password', { old: o.value, new: n.value }); $('#sheetOv').hidden = true; say('Password updated. Other devices were logged out.'); } catch (e) { err.textContent = e.message; } } }, { label: 'Cancel' }], w);
+}
+function deleteAccount() {
+  const w = el('div'), p = el('input', 'fld'), err = el('div', 'err'); p.type = 'password'; p.placeholder = 'Enter your password to confirm'; p.autocomplete = 'current-password';
+  w.append(el('p', 'sub', 'This permanently deletes your account, your chats and your call history.'), p, err);
+  sheet('Delete account?', [{ label: 'Delete forever', bad: true, keep: true, fn: async () => { try { await api('delete-account', { password: p.value }); $('#sheetOv').hidden = true; if (es) es.close(); me = null; closeChat(); showAuth('up'); } catch (e) { err.textContent = e.message; } } }, { label: 'Cancel' }], w);
+}
+function contactInfo() {
+  const o = state.active; if (!o || !U(o)) return; const u = U(o); const w = el('div', 'info');
+  w.append(avatar(o, 'l'), el('h2', null, u.name), el('p', null, '@' + u.username), el('p', null, u.about || ''), el('p', null, u.online ? 'Online' : u.lastSeen ? 'Last seen ' + fmtD(u.lastSeen) : ''));
+  const isB = me.settings.blocked.includes(o);
+  sheet(null, [{ label: 'Voice call', fn: () => startCall(o, false) }, { label: 'Video call', fn: () => startCall(o, true) },
+    { label: isB ? 'Unblock' : 'Block', bad: !isB, fn: async () => { const x = await api('block', { id: o, block: !isB }); me.settings.blocked = x.blocked; } }, { label: 'Close' }], w);
+}
+$('#hInfo').onclick = contactInfo;
+
+/* ---------- chat ---------- */
+function renderHead() {
+  if (!state.active || !U(state.active)) return; const o = state.active;
+  $('#hAvW').textContent = ''; $('#hAvW').append(avatar(o, 's')); $('#hNm').textContent = nameOf(o);
+  const sub = $('#hSub'); const typing = Date.now() - (typingFrom[o] || 0) < 4000;
+  sub.className = 'sub' + (typing ? ' typing' : '');
+  sub.textContent = typing ? 'typing…' : isOnline(o) ? 'online' : U(o).lastSeen ? 'last seen ' + fmtD(U(o).lastSeen) : '@' + U(o).username;
+}
+function closeChat() {
+  state.active = null; state.reply = null; for (const x of ['#hd', '#msgs', '#dock', '#eT', '#eB']) $(x).hidden = true;
+  $('#ph').hidden = false; $('#app').classList.remove('chat');
+}
+async function openChat(other) {
+  if (!U(other)) return; state.active = other; state.reply = null; $('#rpl').hidden = true;
+  $('#ph').hidden = true; for (const x of ['#hd', '#msgs', '#dock', '#eT', '#eB']) $(x).hidden = false;
+  $('#app').classList.add('chat'); msgs = []; $('#msgs').dataset.s = ''; renderHead(); renderList(); renderMsgs();
+  try { const r = await api('chat?with=' + other); if (state.active === other) { msgs = r.messages; renderMsgs(true); } } catch (e) { say(e.message); }
+  ack(); if (innerWidth > 760) $('#txt').focus();
+}
+$('#back').onclick = () => { closeChat(); renderList(); };
+function ack() {
+  if (!state.active) return; const id = cid(me.id, state.active), c = convos.get(id);
+  if (c && c.unread) { c.unread = 0; renderTabs(); renderList(); title(); }
+  api('read', { chat: id }).catch(() => { });
+}
+function addMsg(m) {
+  if (!state.active || m.chat !== cid(me.id, state.active) || msgs.some(x => x.id === m.id)) return;
+  msgs.push(m); renderMsgs(true);
+}
+function renderMsgs(scroll) {
+  const box = $('#msgs'); if (box.hidden) return;
+  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 180 || !box.dataset.s;
+  box.textContent = ''; let day = '';
+  if (!msgs.length) box.append(el('div', 'chat-empty', 'No messages yet. Say hi 👋'));
+  for (const m of msgs) {
+    const d = new Date(m.ts).toDateString();
+    if (d !== day) { day = d; box.append(el('div', 'day', new Date(m.ts).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))); }
+    const rx = Object.values(m.reacts || {}), mine = m.from === me.id;
+    const b = el('div', 'b' + (mine ? ' me' : '') + (m.deleted ? ' del' : '') + (rx.length ? ' hasrx' : ''));
+    if (m.reply && !m.deleted) { const q = el('div', 'rq'); q.append(el('b', null, m.reply.name), document.createTextNode(m.reply.text)); b.append(q); }
+    b.append(document.createTextNode(m.deleted ? 'This message was deleted' : m.text));
+    const t = el('div', 't'); t.append(el('span', null, fmtT(m.ts))); if (mine && !m.deleted) t.append(el('span', 'tick' + (m.read ? ' rd' : ''), m.read ? '✓✓' : '✓')); b.append(t);
+    if (rx.length && !m.deleted) b.append(el('span', 'rx', [...new Set(rx)].join('') + (rx.length > 1 ? ' ' + rx.length : '')));
+    if (!m.deleted) b.onclick = () => msgMenu(m); box.append(b);
+  }
+  if (near) { box.scrollTop = box.scrollHeight; box.dataset.s = 1; }
+}
+function msgMenu(m) {
+  const chat = m.chat, w = el('div', 'emo');
+  for (const e of ['👍', '❤️', '😂', '😮', '😢', '🙏']) { const b = el('button', null, e); b.onclick = () => { $('#sheetOv').hidden = true; api('react', { chat, id: m.id, emoji: e }).catch(x => say(x.message)); }; w.append(b); }
+  const items = [{ label: 'Reply', fn: () => { state.reply = { name: m.from === me.id ? 'You' : nameOf(m.from), text: m.text.slice(0, 80) }; $('#rplT').textContent = state.reply.name + ': ' + state.reply.text; $('#rpl').hidden = false; $('#txt').focus(); } },
+    { label: 'Copy', fn: () => { try { navigator.clipboard.writeText(m.text); } catch (e) { /* */ } } }];
+  if (m.from === me.id) items.push({ label: 'Delete for everyone', bad: true, fn: () => api('delete', { chat, id: m.id }).catch(x => say(x.message)) });
+  items.push({ label: 'Cancel' }); sheet(null, items, w);
+}
+$('#rplX').onclick = () => { state.reply = null; $('#rpl').hidden = true; };
+$('#comp').onsubmit = async e => {
+  e.preventDefault(); const t = $('#txt').value.trim(); if (!t || !state.active) return;
+  $('#txt').value = ''; const payload = { to: state.active, text: t, reply: state.reply }; state.reply = null; $('#rpl').hidden = true;
+  try { const r = await api('send', payload); addMsg(r.m); } catch (err) { $('#txt').value = t; say(err.message); }
+};
+let lastTyping = 0;
+$('#txt').oninput = () => { if (state.active && Date.now() - lastTyping > 2500) { lastTyping = Date.now(); api('typing', { to: state.active }).catch(() => { }); } };
+$('#vcallBtn').onclick = () => state.active && startCall(state.active, true);
+$('#callBtn').onclick = () => state.active && startCall(state.active, false);
+
+/* ---------- calls: signalling goes through the server, audio and video go peer to peer ---------- */
+let callState = null, pc = null, localStream = null, outIce = [], iceReady = false, callTick = 0;
+const rv = document.createElement('video'); rv.className = 'rv'; rv.autoplay = true; rv.playsInline = true; rv.setAttribute('playsinline', '');
+const lv = document.createElement('video'); lv.className = 'lv'; lv.autoplay = true; lv.muted = true; lv.playsInline = true; lv.setAttribute('playsinline', '');
+const sig = (type, data) => callState ? api('signal', { to: callState.other, callId: callState.id, type, data }).catch(() => { }) : Promise.resolve();
+function mediaErr(e) {
+  const n = e && e.name;
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'Microphone or camera access was blocked. Allow it in your browser or phone settings, then try again.';
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No microphone or camera was found on this device.';
+  if (n === 'NotReadableError') return 'Your microphone or camera is being used by another app.';
+  return 'Could not start the call: ' + ((e && e.message) || 'unknown error');
+}
+const getMedia = video => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: video ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } } : false });
+function newPC() {
+  const p = new RTCPeerConnection({ iceServers: cfg.iceServers });
+  p.onicecandidate = e => { if (!e.candidate || !callState) return; const c = e.candidate.toJSON(); if (iceReady) sig('ice', c); else outIce.push(c); };
+  p.ontrack = e => { rv.srcObject = e.streams[0]; rv.play().catch(() => { }); if (callState) renderCallUI(); };
+  p.onconnectionstatechange = () => {
+    if (!callState) return; const s = p.connectionState;
+    if (s === 'connected' && callState.phase !== 'active') { callState.phase = 'active'; callState.t0 = Date.now(); renderCallUI(); }
+    if (s === 'failed') { const n = nameOf(callState.other); sig('end', { reason: 'failed' }); dropCall(); say('The call to ' + n + ' lost its connection. If this keeps happening, the server needs a TURN relay (see the README).'); }
+  };
+  return p;
+}
+function flushOut() { iceReady = true; for (const c of outIce) sig('ice', c); outIce = []; }
+async function flushPending() { for (const c of callState.pending) await pc.addIceCandidate(c).catch(() => { }); callState.pending = []; }
+function attachLocal() { lv.srcObject = localStream; lv.play().catch(() => { }); }
+
+async function startCall(other, video) {
+  if (callState) { say('You are already on a call.'); return; }
+  if (!U(other)) return;
+  if (!navigator.mediaDevices || !window.RTCPeerConnection || !window.isSecureContext) { say('Calls need a secure (https) connection and a modern browser.'); return; }
+  const id = rid16(); callState = { id, other, video, dir: 'out', phase: 'calling', pending: [] }; renderCallUI();
+  try { localStream = await getMedia(video); } catch (e) { dropCall(); say(mediaErr(e)); return; }
+  if (!callState || callState.id !== id) { stopLocal(); return; }
+  pc = newPC(); localStream.getTracks().forEach(t => pc.addTrack(t, localStream)); attachLocal();
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    const r = await api('signal', { to: other, callId: id, type: 'invite', data: { video, sdp: pc.localDescription } });
+    if (!callState || callState.id !== id) { api('signal', { to: other, callId: id, type: 'end' }).catch(() => { }); return; }
+    if (!r.delivered) { dropCall(); say(r.reason === 'offline' ? nameOf(other) + ' is offline right now. They will see a missed call.' : 'This person can’t be reached.'); return; }
+    flushOut();
+  } catch (e) { dropCall(); say(e.message); }
+}
+async function acceptCall() {
+  const cs = callState; if (!cs || cs.phase !== 'ringing') return; cs.phase = 'connecting'; renderCallUI();
+  try { localStream = await getMedia(cs.video); } catch (e) { sig('decline', { reason: 'media' }); dropCall(); say(mediaErr(e)); return; }
+  if (callState !== cs) { stopLocal(); return; }
+  try {
+    pc = newPC(); localStream.getTracks().forEach(t => pc.addTrack(t, localStream)); attachLocal();
+    await pc.setRemoteDescription(cs.offer); await flushPending();
+    await pc.setLocalDescription(await pc.createAnswer());
+    await api('signal', { to: cs.other, callId: cs.id, type: 'answer', data: { sdp: pc.localDescription } });
+    flushOut();
+  } catch (e) { sig('end', { reason: 'error' }); dropCall(); say('Could not connect the call: ' + e.message); }
+}
+const declineCall = () => { sig('decline', {}); dropCall(); };
+const endCall = reason => { sig('end', { reason }); dropCall(); };
+function stopLocal() { if (localStream) localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+function dropCall() {
+  clearInterval(callTick); if (pc) { try { pc.close(); } catch (e) { /* */ } } pc = null; stopLocal();
+  rv.srcObject = null; lv.srcObject = null; callState = null; iceReady = false; outIce = []; renderCallUI();
+}
+async function handleSignal({ from, callId, type, data }) {
+  if (type === 'invite') {
+    if (callState) { api('signal', { to: from, callId, type: 'decline', data: { reason: 'busy' } }).catch(() => { }); return; }
+    callState = { id: callId, other: from, video: !!(data && data.video), dir: 'in', phase: 'ringing', offer: data && data.sdp, pending: [] };
+    renderCallUI(); try { navigator.vibrate && navigator.vibrate([300, 150, 300]); } catch (e) { /* */ } return;
+  }
+  if (!callState || callState.id !== callId) return;
+  const n = nameOf(callState.other);
+  try {
+    if (type === 'answer' && pc) { await pc.setRemoteDescription(data.sdp); await flushPending(); callState.phase = 'connecting'; renderCallUI(); }
+    else if (type === 'ice') { if (pc && pc.remoteDescription) await pc.addIceCandidate(data).catch(() => { }); else callState.pending.push(data); }
+    else if (type === 'decline') { const busy = data && data.reason === 'busy'; dropCall(); say(n + (busy ? ' is on another call.' : ' declined the call.')); }
+    else if (type === 'end') { const was = callState.phase; dropCall(); if (data && data.reason === 'noanswer') say(n + ' didn’t answer.'); else if (was === 'active' || was === 'connecting') say('Call ended.'); }
+  } catch (e) { console.error(e); }
+}
+function renderCallUI() {
+  const ov = $('#callOv'), card = $('#callCard');
+  if (!callState || !me) { ov.hidden = true; card.textContent = ''; return; }
+  const cs = callState, live = cs.phase === 'active';
+  ov.hidden = false; card.className = 'call glass' + (cs.phase === 'calling' || cs.phase === 'ringing' ? ' ring' : '') + (cs.video ? ' vid' : '') + (live ? ' live' : '');
+  rv.classList.toggle('hid', !cs.video || !rv.srcObject);
+  const kids = [rv]; if (cs.video && localStream) kids.push(lv);
+  kids.push(avatar(cs.other), el('h2', null, nameOf(cs.other)));
+  const status = el('p', null, cs.phase === 'calling' ? 'Calling…' : cs.phase === 'ringing' ? 'Incoming ' + (cs.video ? 'video' : 'voice') + ' call' : cs.phase === 'connecting' ? 'Connecting…' : durS(Date.now() - cs.t0));
+  if (live) status.id = 'ctime'; kids.push(status);
+  const acts = el('div', 'acts');
+  const btn = (cls, fn, label, icon) => { const b = el('button', 'rnd ' + cls); b.setAttribute('aria-label', label); b.innerHTML = ic(icon); b.onclick = fn; return b; };
+  if (cs.phase === 'ringing') acts.append(btn('no hang', declineCall, 'Decline', 'phone'), btn('ok', acceptCall, 'Accept', 'phone'));
+  else {
+    if (live || cs.phase === 'connecting') {
+      acts.append(btn('gl' + (cs.muted ? ' act' : ''), () => { cs.muted = !cs.muted; if (localStream) localStream.getAudioTracks().forEach(t => { t.enabled = !cs.muted; }); renderCallUI(); }, cs.muted ? 'Unmute' : 'Mute', cs.muted ? 'mic+slash' : 'mic'));
+      if (cs.video) acts.append(btn('gl' + (cs.camOff ? ' act' : ''), () => { cs.camOff = !cs.camOff; if (localStream) localStream.getVideoTracks().forEach(t => { t.enabled = !cs.camOff; }); renderCallUI(); }, cs.camOff ? 'Camera on' : 'Camera off', cs.camOff ? 'video+slash' : 'video'));
+    }
+    acts.append(btn('no hang', () => endCall('hangup'), 'End call', 'phone'));
+  }
+  kids.push(acts);
+  card.replaceChildren(...kids); rv.play().catch(() => { }); lv.play().catch(() => { });
+  clearInterval(callTick); if (live) callTick = setInterval(() => { const t = $('#ctime'); if (t && callState && callState.t0) t.textContent = durS(Date.now() - callState.t0); }, 1000);
+}
+
+/* ---------- Liquid Glass: light direction and lens refraction ---------- */
+(function () {
+  const r = document.documentElement; let raf = 0, px = .25, py = 0;
+  const upd = () => { raf = 0; r.style.setProperty('--ang', (Math.atan2(py - .5, px - .5) * 180 / Math.PI + 90).toFixed(0) + 'deg'); };
+  const mv = e => { px = e.clientX / innerWidth; py = e.clientY / innerHeight; if (!raf) raf = requestAnimationFrame(upd); };
+  addEventListener('pointermove', e => { if (e.pointerType === 'mouse') mv(e); }, { passive: true });
+  addEventListener('pointerdown', mv, { passive: true });
+  const ua = navigator.userAgent;
+  if (!/Chrome\/|Edg\//.test(ua) || /iPhone|iPad|iPod|CriOS|EdgiOS/.test(ua)) return;
+  const map = (bx, by) => {
+    const g = (id, x1, y1, x2, y2, c) => "<linearGradient id='" + id + "' x1='" + x1 + "' y1='" + y1 + "' x2='" + x2 + "' y2='" + y2 + "'><stop offset='0' stop-color='" + c + "'/><stop offset='1' stop-color='rgb(128,128,128)' stop-opacity='0'/></linearGradient>";
+    const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'><defs>" + g('l', 0, 0, 1, 0, 'rgb(255,128,128)') + g('r', 1, 0, 0, 0, 'rgb(0,128,128)') + g('t', 0, 0, 0, 1, 'rgb(128,255,128)') + g('b', 0, 1, 0, 0, 'rgb(128,0,128)') + "</defs><rect width='100' height='100' fill='rgb(128,128,128)'/><rect width='" + bx + "' height='100' fill='url(#l)'/><rect x='" + (100 - bx) + "' width='" + bx + "' height='100' fill='url(#r)'/><rect width='100' height='" + by + "' fill='url(#t)'/><rect y='" + (100 - by) + "' width='100' height='" + by + "' fill='url(#b)'/></svg>";
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+  };
+  const f = (id, bx, by, sc) => "<filter id='" + id + "' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'><feImage href=\"" + map(bx, by) + "\" preserveAspectRatio='none' result='m'/>" +
+    [['r', sc * .85, '1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0'], ['g', sc, '0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0'], ['b', sc * 1.15, '0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0']].map(([c, k, m]) => "<feDisplacementMap in='SourceGraphic' in2='m' scale='" + k.toFixed(0) + "' xChannelSelector='R' yChannelSelector='G' result='d" + c + "'/><feColorMatrix in='d" + c + "' values='" + m + "' result='" + c + "'/>").join('') +
+    "<feBlend in='r' in2='g' mode='screen' result='rg'/><feBlend in='rg' in2='b' mode='screen'/></filter>";
+  const d = document.createElement('div'); d.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+  d.innerHTML = "<svg xmlns='http://www.w3.org/2000/svg' width='0' height='0'><defs>" + f('lgB', 9, 9, 38) + f('lgW', 4, 30, 24) + '</defs></svg>';
+  document.body.append(d); r.classList.add('refract');
+})();
+
+/* ---------- boot ---------- */
+addEventListener('error', e => { const b = $('#boot'); if (b && !$('#app').hidden === false && $('#auth').hidden) { b.textContent = 'Something went wrong: ' + (e.message || 'unknown error'); b.hidden = false; } });
+(async function () {
+  applyTheme();
+  try { await start(); }
+  catch (e) { if (e.status === 401) showAuth('up'); else { $('#boot').textContent = 'Could not reach the server. ' + e.message; } }
+})();
