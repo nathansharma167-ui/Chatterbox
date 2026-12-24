@@ -275,3 +275,24 @@ html.lg .tabbar .ic{width:25px;height:25px}
 .call.swap .rv{inset:auto!important;right:16px;top:16px;width:92px!important;height:128px!important;border-radius:18px;z-index:6;border:1.5px solid rgba(255,255,255,.6)}
 .call.swap .lv{inset:0!important;right:0!important;top:0!important;width:100%!important;height:100%!important;border-radius:0;border:0;z-index:0}
 .call.noself:not(.swap) .lv,.call.noself.swap .rv{display:none}
+
+/* ---- GIFs, wallpapers, call reactions ---- */
+.gifbtn{flex:none;align-self:center;font-size:12px;font-weight:800;letter-spacing:.02em;padding:3px 7px;border:1.6px solid currentColor;border-radius:8px;opacity:.7;margin:0 2px}
+html.lg .comp .gifbtn{order:2}
+.b.gifb{padding:4px;overflow:hidden}.b .gif{display:block;max-width:min(240px,100%);max-height:240px;border-radius:16px}.b.gifb .t{padding:0 6px 2px}
+.gifp{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:22px;margin:0 0 8px;max-height:330px}
+.gifp .fld{padding:10px 14px}.gmsg{font-size:13px;color:var(--mut);padding:0 4px}.gmsg:empty{display:none}
+.gg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;overflow:auto;min-height:0}
+.gi{border-radius:12px;overflow:hidden;aspect-ratio:1;background:rgba(127,127,127,.15)}.gi img{width:100%;height:100%;object-fit:cover;display:block}
+.gbot{display:flex;gap:8px}.gbot .btn{padding:8px 16px}
+.wgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:6px 4px}
+.wsw{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px}
+.wsw i{display:block;width:100%;height:56px;border-radius:14px;border:1px solid var(--edge)}.wsw.on i{outline:2px solid var(--acc)}
+html.wp main{background:var(--wall)!important}
+html.lg.wp main.pane::before{background:rgba(255,255,255,.06)}html.lg.dark.wp main.pane::before{background:rgba(0,0,0,.2)}
+html.cbg .call{background:var(--callbg)!important}
+.rtray{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:auto;padding-top:16px;max-width:340px}
+.rtray+.camb{margin-top:0}
+.rtray button{font-size:28px;padding:4px 6px;border-radius:14px;transition:transform .2s cubic-bezier(.3,1.6,.5,1)}.rtray button:active{transform:scale(1.35)}
+.fl{position:fixed;bottom:22%;font-size:46px;z-index:12;pointer-events:none;animation:flup 3s ease-out forwards;filter:drop-shadow(0 4px 10px rgba(0,0,0,.35))}
+@keyframes flup{from{transform:translateY(0) scale(.5);opacity:0}15%{opacity:1;transform:translateY(-30px) scale(1.2)}to{transform:translateY(-280px) scale(1);opacity:0}}
