@@ -11,7 +11,10 @@ const PATHS = {
   slash: 'M3.3 4.7 4.7 3.3 20.7 19.3 19.3 20.7z',
   plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z',
   send: 'M2 21l21-9L2 3v7l15 2-15 2z',
-  back: 'M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z'
+  back: 'M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z',
+  flip: 'M20 4h-3.2L15 2H9L7.2 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-5 11.5V13H9v2.5L5.5 12 9 8.5V11h6V8.5l3.5 3.5z',
+  swap: 'M16 17.01V10h-2v7.01h-3L15 21l4-3.99zM9 3 5 6.99h3V14h2V6.99h3z',
+  pip: 'M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z'
 };
 /* Liquid Glass (Beta) uses a rounded outline icon set; the classic look keeps the filled icons above */
 const LGP = {
@@ -408,7 +411,7 @@ function newPC() {
   p.onconnectionstatechange = () => {
     if (!callState) return; const s = p.connectionState;
     if (s === 'connected' && callState.phase !== 'active') { callState.phase = 'active'; callState.t0 = Date.now(); renderCallUI(); }
-    if (s === 'failed') { sig('end', { reason: 'failed' }); dropCall(); showEnd('Call failed', 'failed', true, 'The connection was lost. If this keeps happening, the server needs a TURN relay (see the README).'); }
+    if (s === 'failed') { sig('end', { reason: 'failed' }); dropCall(); showEnd('Call failed', 'failed', true, 'Could not connect the call. This usually happens when the two phones are on different networks (Wi-Fi and mobile data). Try the same Wi-Fi, or ask whoever runs the app to add a free TURN relay.'); }
   };
   return p;
 }
@@ -490,13 +493,25 @@ function showEnd(text, sound, bad, sub) {
   endHide = setTimeout(() => { endHide = null; if (!callState) ov.hidden = true; }, 2600);
 }
 addEventListener('offline', () => { if (callState && me) { const n = nameOf(callState.other); dropCall(); showEnd('Call failed', 'failed', true, 'Check your internet connection and try again.'); } });
+async function flipCam() {
+  const cs = callState; if (!cs || !cs.video || !localStream || cs.flipping) return;
+  cs.flipping = true; const next = cs.facing === 'environment' ? 'user' : 'environment';
+  try {
+    const st = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: next }, width: { ideal: 640 }, height: { ideal: 480 } } });
+    const nt = st.getVideoTracks()[0]; nt.enabled = !cs.camOff;
+    const sn = pc && pc.getSenders().find(x => x.track && x.track.kind === 'video'); if (sn) await sn.replaceTrack(nt);
+    localStream.getVideoTracks().forEach(t => { localStream.removeTrack(t); t.stop(); }); localStream.addTrack(nt);
+    lv.srcObject = localStream; lv.play().catch(() => { }); cs.facing = next;
+  } catch (e) { /* the device may have one camera only */ }
+  cs.flipping = false; renderCallUI();
+}
 function renderCallUI() {
   const ov = $('#callOv'), card = $('#callCard');
   Ring.set(callState && me ? (callState.phase === 'ringing' ? 'in' : callState.phase === 'calling' ? 'out' : null) : null);
   if (!callState || !me) { if (!endHide) { ov.hidden = true; card.textContent = ''; } return; }
   clearTimeout(endHide); endHide = null;
   const cs = callState, live = cs.phase === 'active';
-  ov.hidden = false; card.className = 'call glass' + (cs.phase === 'calling' || cs.phase === 'ringing' ? ' ring' : '') + (cs.video ? ' vid' : '') + (live ? ' live' : '');
+  ov.hidden = false; card.className = 'call glass' + (cs.phase === 'calling' || cs.phase === 'ringing' ? ' ring' : '') + (cs.video ? ' vid' : '') + (live ? ' live' : '') + (cs.swap ? ' swap' : '') + (cs.noself ? ' noself' : '') + (cs.facing === 'environment' ? ' back' : '');
   rv.classList.toggle('hid', !cs.video || !rv.srcObject);
   const kids = [rv]; if (cs.video && localStream) kids.push(lv);
   kids.push(avatar(cs.other), el('h2', null, nameOf(cs.other)));
@@ -521,6 +536,15 @@ function renderCallUI() {
     kids.push(d, pad);
   }
   kids.push(acts);
+  if (cs.video && (live || cs.phase === 'connecting') && localStream) {
+    const bar = el('div', 'camb');
+    const item = (cls, fn, label, icon) => { const w = el('div', 'cbi'), b2 = btn('gl sm' + cls, fn, label, icon); w.append(b2, el('span', null, label)); return w; };
+    bar.append(
+      item('', flipCam, 'Flip camera', 'flip'),
+      item(cs.swap ? ' act' : '', () => { cs.swap = !cs.swap; renderCallUI(); }, 'Swap view', 'swap'),
+      item(cs.noself ? ' act' : '', () => { cs.noself = !cs.noself; renderCallUI(); }, cs.noself ? 'Show mine' : 'Hide mine', 'pip'));
+    kids.push(bar);
+  }
   card.replaceChildren(...kids); rv.play().catch(() => { }); lv.play().catch(() => { });
   clearInterval(callTick); if (live) callTick = setInterval(() => { const t = $('#ctime'); if (t && callState && callState.t0) t.textContent = durS(Date.now() - callState.t0); }, 1000);
 }
