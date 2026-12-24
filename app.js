@@ -8,9 +8,29 @@ const PATHS = {
   people: 'M16 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3zM8 11a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm0 2c-2.3 0-7 1.2-7 3.5V19h14v-2.5C15 14.2 10.3 13 8 13zm8 0c-.3 0-.6 0-1 .1 1.2.8 2 2 2 3.4V19h6v-2.5c0-2.3-4.7-3.5-7-3.5z',
   me: 'M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z',
   mic: 'M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z',
-  slash: 'M3.3 4.7 4.7 3.3 20.7 19.3 19.3 20.7z'
+  slash: 'M3.3 4.7 4.7 3.3 20.7 19.3 19.3 20.7z',
+  plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z',
+  send: 'M2 21l21-9L2 3v7l15 2-15 2z',
+  back: 'M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z'
 };
-const ic = n => '<svg class="ic" viewBox="0 0 24 24">' + n.split('+').map(k => '<path d="' + PATHS[k] + '"/>').join('') + '</svg>';
+/* Liquid Glass (Beta) uses a rounded outline icon set; the classic look keeps the filled icons above */
+const LGP = {
+  chat: 'M12 3.6c4.6 0 8.4 3.1 8.4 7s-3.8 7-8.4 7c-.9 0-1.7-.1-2.5-.3L5 19.8l1-3.4C4.4 15.2 3.6 13 3.6 10.6c0-3.9 3.8-7 8.4-7z',
+  phone: 'M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1 11.4 11.4 0 0 0 .57 3.6 1 1 0 0 1-.25 1z',
+  video: 'M3.5 8a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2zM15.5 10.5l5-3v9l-5-3',
+  people: 'M9 11.4a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM3 19c0-3 2.7-5 6-5s6 2 6 5M16.3 5.3a3 3 0 0 1 0 5.8M18 14.2c1.8.6 3 2.2 3 4.8',
+  me: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.6 20c0-3.5 3.3-5.8 7.4-5.8s7.4 2.3 7.4 5.8',
+  plus: 'M12 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-5M18.4 3.8a1.9 1.9 0 0 1 2.7 2.7L12.2 15.4l-3.7.9.9-3.7z',
+  send: 'M12 19V5M6 11l6-6 6 6',
+  back: 'M15 5l-7 7 7 7'
+};
+const isLG = () => document.documentElement.classList.contains('lg');
+const ic = n => { const ks = n.split('+'), lg = isLG() && ks.every(k => LGP[k]); return '<svg class="ic' + (lg ? ' ol' : '') + '" viewBox="0 0 24 24">' + ks.map(k => '<path d="' + (lg ? LGP : PATHS)[k] + '"/>').join('') + '</svg>'; };
+function refreshIcons() {
+  $('#newBtn').innerHTML = ic('plus'); $('#back').innerHTML = ic('back'); $('.send').innerHTML = ic('send');
+  $('#vcallBtn').innerHTML = ic('video'); $('#callBtn').innerHTML = ic('phone');
+  for (const b of document.querySelectorAll('#tabs button')) { const t = TABS.find(x => x[0] === b.dataset.k), v = b.querySelector('svg'); if (t && v) v.outerHTML = ic(t[2]); }
+}
 const COLORS = [210, 260, 320, 10, 35, 150, 185];
 const state = { tab: 'chats', active: null, reply: null };
 let me = null, users = new Map(), convos = new Map(), calls = new Map(), msgs = [], cfg = { iceServers: [] };
@@ -154,8 +174,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && me
 /* ---------- shell ---------- */
 function enter() {
   $('#boot').hidden = true; $('#auth').hidden = true; $('#app').hidden = false;
-  $('#vcallBtn').innerHTML = ic('video'); $('#callBtn').innerHTML = ic('phone');
-  renderTabs(); renderAll(); title();
+  renderTabs(); refreshIcons(); renderAll(); title();
 }
 const TABS = [['chats', 'Chats', 'chat'], ['calls', 'Calls', 'phone'], ['people', 'People', 'people'], ['me', 'Me', 'me']];
 let tabsBuilt = false;
@@ -250,7 +269,7 @@ function renderMe(L) {
   }
   let solid = false; try { solid = localStorage.getItem('cb_solid') === '1'; } catch (e) { /* */ }
   let lg = false; try { lg = localStorage.getItem('cb_lg') === '1'; } catch (e) { /* */ }
-  L.append(group('Appearance', [srow('Liquid Glass (Beta)', toggle(lg, on => { try { localStorage.setItem('cb_lg', on ? '1' : '0'); } catch (e) { /* */ } document.documentElement.classList.toggle('lg', on); relensSoon(); renderList(); })), srow('Theme', seg), ...(lg ? [srow('Reduce glass effects', toggle(solid, on => { try { localStorage.setItem('cb_solid', on ? '1' : '0'); } catch (e) { /* */ } document.documentElement.classList.toggle('solid', on); }))] : [])]));
+  L.append(group('Appearance', [srow('Liquid Glass (Beta)', toggle(lg, on => { try { localStorage.setItem('cb_lg', on ? '1' : '0'); } catch (e) { /* */ } document.documentElement.classList.toggle('lg', on); refreshIcons(); relensSoon(); renderList(); })), srow('Theme', seg), ...(lg ? [srow('Reduce glass effects', toggle(solid, on => { try { localStorage.setItem('cb_solid', on ? '1' : '0'); } catch (e) { /* */ } document.documentElement.classList.toggle('solid', on); }))] : [])]));
   const s = me.settings;
   const sz = el('div', 'seg sm'); for (const [k, l] of [['s', 'S'], ['m', 'M'], ['l', 'L']]) { const b = el('button', prefs().textSize === k ? 'on' : '', l); b.type = 'button'; b.onclick = () => saveSettings({ textSize: k }).then(() => renderMe($('#list'))); sz.append(b); }
   L.append(group('Chats', [srow('Message text size', sz), srow('Show message previews', toggle(prefs().previews, on => saveSettings({ previews: on }))), srow('Do not disturb (don’t ring for calls)', toggle(prefs().dnd, on => saveSettings({ dnd: on })))]));
