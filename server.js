@@ -1,7 +1,7 @@
 'use strict';
 /* Chatterbox server: accounts, chat, presence and WebRTC call signalling.
    No npm dependencies. Realtime push uses Server-Sent Events, actions use JSON POSTs. */
-const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const https = require('https'), http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -22,6 +22,54 @@ function writeNow() {
 }
 const save = () => { if (!saveTimer) saveTimer = setTimeout(() => { try { writeNow(); } catch (e) { console.error('save failed', e); } }, 500); };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { try { writeNow(); } catch (e) {} process.exit(0); });
+
+/* ---------- web push: calls and messages reach people when the app is closed. No dependencies. ---------- */
+const b64u = buf => Buffer.from(buf).toString('base64url');
+const PUSH_HOSTS = /^https:\/\/(?:[\w-]+\.)*(?:push\.apple\.com|fcm\.googleapis\.com|android\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//;
+let vapid = null;
+function getVapid() {
+  if (vapid) return vapid;
+  let pub = process.env.VAPID_PUBLIC, priv = process.env.VAPID_PRIVATE;
+  if (!pub || !priv) {
+    if (db.vapid && db.vapid.pub) { pub = db.vapid.pub; priv = db.vapid.priv; }
+    else { const jwk = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'jwk' }); pub = b64u(Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, 'base64url'), Buffer.from(jwk.y, 'base64url')])); priv = jwk.d; db.vapid = { pub, priv }; save(); }
+  }
+  const raw = Buffer.from(pub, 'base64url');
+  const key = crypto.createPrivateKey({ key: { kty: 'EC', crv: 'P-256', x: b64u(raw.subarray(1, 33)), y: b64u(raw.subarray(33, 65)), d: priv }, format: 'jwk' });
+  return (vapid = { pub, key });
+}
+function vapidAuth(endpoint) {
+  const v = getVapid(), head = b64u(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
+  const claims = b64u(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: process.env.VAPID_SUBJECT || 'mailto:chatterbox@example.com' }));
+  const sig = crypto.sign('sha256', Buffer.from(head + '.' + claims), { key: v.key, dsaEncoding: 'ieee-p1363' });
+  return 'vapid t=' + head + '.' + claims + '.' + b64u(sig) + ', k=' + v.pub;
+}
+function encryptPush(sub, text) { /* RFC 8291, aes128gcm */
+  const ua = Buffer.from(sub.keys.p256dh, 'base64url'), auth = Buffer.from(sub.keys.auth, 'base64url');
+  const ecdh = crypto.createECDH('prime256v1'); ecdh.generateKeys(); const asPub = ecdh.getPublicKey(), secret = ecdh.computeSecret(ua), salt = crypto.randomBytes(16);
+  const ikm = Buffer.from(crypto.hkdfSync('sha256', secret, auth, Buffer.concat([Buffer.from('WebPush: info\0'), ua, asPub]), 32));
+  const cek = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: aes128gcm\0'), 16));
+  const nonce = Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from('Content-Encoding: nonce\0'), 12));
+  const c = crypto.createCipheriv('aes-128-gcm', cek, nonce);
+  const ct = Buffer.concat([c.update(Buffer.concat([Buffer.from(text), Buffer.from([2])])), c.final(), c.getAuthTag()]);
+  const rs = Buffer.alloc(4); rs.writeUInt32BE(4096);
+  return Buffer.concat([salt, rs, Buffer.from([asPub.length]), asPub, ct]);
+}
+function pushTo(userId, payload) {
+  const u = db.users[userId]; if (!u || !u.push || !u.push.length) return;
+  const text = JSON.stringify(payload), call = payload.type === 'call';
+  for (const sub of [...u.push]) {
+    let data; try { data = encryptPush(sub, text); } catch (e) { continue; }
+    try {
+      const url = new URL(sub.endpoint);
+      const rq = https.request({ method: 'POST', hostname: url.hostname, port: url.port || 443, path: url.pathname + url.search, headers: { Authorization: vapidAuth(sub.endpoint), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', 'Content-Length': data.length, TTL: call ? '45' : '86400', Urgency: call ? 'high' : 'normal' } }, r => {
+        r.resume(); if (r.statusCode === 404 || r.statusCode === 410) { u.push = u.push.filter(x => x.endpoint !== sub.endpoint); save(); }
+      });
+      rq.on('error', () => { }); rq.setTimeout(8000, () => rq.destroy()); rq.end(data);
+    } catch (e) { /* bad endpoint */ }
+  }
+}
+const pending = new Map(); // callId -> signals waiting for a callee whose app is closed
 
 /* ---------- helpers ---------- */
 const rid = (n = 8) => crypto.randomBytes(n).toString('hex');
@@ -127,11 +175,31 @@ const priv = {
     res.write('retry: 2500\n\n');
     let s = conns.get(u.id); if (!s) conns.set(u.id, s = new Set());
     const was = s.size > 0; res._sess = sha(cookies(req).cb); s.add(res);
+    for (const [cid, q] of pending) { const pc = db.calls[cid]; if (pc && pc.to === u.id && pc.state === 'ringing') for (const m of q) push(res, 'signal', m); }
     if (!was) sendAll('presence', { id: u.id, online: !u.settings.hideSeen, lastSeen: u.settings.hideSeen ? null : Date.now() });
     req.on('close', () => {
       s.delete(res);
       if (!s.size) { conns.delete(u.id); u.lastSeen = Date.now(); save(); sendAll('presence', { id: u.id, online: false, lastSeen: u.settings.hideSeen ? null : u.lastSeen }); }
     });
+  },
+  async 'GET /api/push/key'(req, res, b, u) { json(res, 200, { key: getVapid().pub }); },
+  async 'POST /api/push/sub'(req, res, b, u) {
+    const s = b.sub;
+    if (!s || typeof s.endpoint !== 'string' || s.endpoint.length > 700 || !PUSH_HOSTS.test(s.endpoint) || !s.keys || typeof s.keys.p256dh !== 'string' || typeof s.keys.auth !== 'string' || s.keys.p256dh.length > 200 || s.keys.auth.length > 60) return bad(res, 'Bad subscription');
+    u.push = (u.push || []).filter(x => x.endpoint !== s.endpoint); u.push.push({ endpoint: s.endpoint, keys: { p256dh: s.keys.p256dh, auth: s.keys.auth } }); if (u.push.length > 5) u.push.shift();
+    save(); json(res, 200, { ok: true });
+  },
+  async 'POST /api/push/unsub'(req, res, b, u) { u.push = (u.push || []).filter(x => x.endpoint !== b.endpoint); save(); json(res, 200, { ok: true }); },
+  async 'GET /api/gifs'(req, res, b, u, url) {
+    const key = process.env.GIPHY_KEY; if (!key) return json(res, 200, { gifs: [], nokey: true });
+    const q = str(url.searchParams.get('q') || '', 60);
+    const ep = q ? 'search?q=' + encodeURIComponent(q) + '&' : 'trending?';
+    try {
+      const r = await fetch('https://api.giphy.com/v1/gifs/' + ep + 'api_key=' + encodeURIComponent(key) + '&limit=24&rating=pg-13');
+      const j = await r.json(), im = g => g.images || {};
+      const gifs = (j.data || []).map(g => ({ id: g.id, url: im(g).fixed_width && im(g).fixed_width.url, thumb: (im(g).fixed_width_small || im(g).fixed_width || {}).url })).filter(g => g.url && g.thumb);
+      json(res, 200, { gifs });
+    } catch (e) { json(res, 200, { gifs: [], error: 'GIF search is not available right now.' }); }
   },
   async 'GET /api/chat'(req, res, b, u, url) {
     const w = url.searchParams.get('with'); if (!isId(w) || !db.users[w]) return bad(res, 'Unknown user');
@@ -155,6 +223,7 @@ const priv = {
       return json(res, 200, { m: out });
     }
     send(u.id, 'msg', { m: out, unread: 0 }); send(to, 'msg', { m: out, unread: unreadOf(chat, to) });
+    if (!online(to)) { const st = db.users[to].settings; if (!st.dnd) pushTo(to, { type: 'msg', from: u.id, name: u.name, text: st.previews === false ? 'New message' : (text.startsWith('[gif] ') ? '🖼 GIF' : text.slice(0, 120)) }); }
     json(res, 200, { m: out });
   },
   async 'POST /api/react'(req, res, b, u) {
@@ -242,7 +311,7 @@ function emitUp(m) {
 const ringTimers = new Map();
 function callUpdate(c) { save(); send(c.from, 'call', { call: c }); send(c.to, 'call', { call: c }); }
 function finish(c, state) {
-  c.state = state; c.endedAt = Date.now(); clearTimeout(ringTimers.get(c.id)); ringTimers.delete(c.id); callUpdate(c);
+  c.state = state; c.endedAt = Date.now(); pending.delete(c.id); clearTimeout(ringTimers.get(c.id)); ringTimers.delete(c.id); callUpdate(c);
 }
 function signal(res, b, u) {
   const { to, callId, type, data } = b;
@@ -252,7 +321,9 @@ function signal(res, b, u) {
     if (!isId(callId)) return bad(res, 'Bad call id');
     const c = db.calls[callId] = { id: callId, from: u.id, to, video: !!(data && data.video), state: 'ringing', ts: Date.now(), answeredAt: null, endedAt: null };
     if (blocked(u.id, to)) { c.state = 'missed'; c.endedAt = Date.now(); save(); send(u.id, 'call', { call: c }); return json(res, 200, { delivered: false, reason: 'unavailable' }); }
-    if (!online(to)) { c.state = 'missed'; c.endedAt = Date.now(); callUpdate(c); return json(res, 200, { delivered: false, reason: 'offline' }); }
+    const callee = db.users[to], canPush = !online(to) && callee.push && callee.push.length && !callee.settings.dnd;
+    if (!online(to) && !canPush) { c.state = 'missed'; c.endedAt = Date.now(); callUpdate(c); return json(res, 200, { delivered: false, reason: 'offline' }); }
+    if (canPush) { pending.set(callId, [{ from: u.id, callId, type, data }]); pushTo(to, { type: 'call', callId, from: u.id, name: u.name, video: c.video }); }
     ringTimers.set(c.id, setTimeout(() => { if (c.state === 'ringing') { finish(c, 'missed'); send(c.from, 'signal', { from: c.to, callId: c.id, type: 'end', data: { reason: 'noanswer' } }); } }, RING_MS));
     callUpdate(c); send(to, 'signal', { from: u.id, callId, type, data });
     return json(res, 200, { delivered: true });
@@ -263,7 +334,9 @@ function signal(res, b, u) {
   if (type === 'answer' && c.state === 'ringing' && u.id === c.to) { c.state = 'active'; c.answeredAt = Date.now(); clearTimeout(ringTimers.get(c.id)); callUpdate(c); }
   else if (type === 'decline' && c.state === 'ringing' && u.id === c.to) finish(c, 'declined');
   else if (type === 'end') finish(c, c.state === 'active' ? 'ended' : (u.id === c.from ? 'missed' : 'declined'));
-  send(to, 'signal', { from: u.id, callId, type, data });
+  const msg = { from: u.id, callId, type, data };
+  if (!online(to) && pending.has(callId)) pending.get(callId).push(msg);
+  send(to, 'signal', msg);
   json(res, 200, { ok: true });
 }
 

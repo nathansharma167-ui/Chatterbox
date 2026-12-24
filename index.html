@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Chatterbox">
 <link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <title>Chatterbox</title>
 <script src="theme.js"></script>
@@ -42,7 +42,7 @@
 
 <div id="app" hidden>
 <aside id="side" class="pane">
-  <div class="hdr"><h1 id="ttl">Chats</h1><button class="circ" id="newBtn" aria-label="New chat"><svg class="ic" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg></button></div>
+  <div class="hdr"><div class="ht"><h1 id="ttl">Chats</h1><div class="greet" id="greet"></div></div><button class="circ" id="newBtn" aria-label="New chat"><svg class="ic" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z"/></svg></button></div>
   <div class="srch" id="srch"><input id="q" placeholder="Search" autocomplete="off" autocapitalize="none"></div>
   <div class="list" id="list"></div>
   <div class="edge eb"></div>
@@ -60,14 +60,14 @@
   <div class="edge et" id="eT" hidden></div><div class="edge eb" id="eB" hidden></div>
   <div class="dock" id="dock" hidden>
     <div class="emp glass" id="emp" hidden></div>
+    <div class="gifp glass" id="gifp" hidden></div>
     <div class="rpl glass" id="rpl" hidden><div id="rplT"></div><button class="circ" style="width:28px;height:28px" id="rplX" aria-label="Cancel reply">✕</button></div>
-    <form class="comp glass" id="comp"><button type="button" class="emj" id="emjBtn" aria-label="Emoji">😊</button><input id="txt" autocomplete="off" placeholder="Message" maxlength="2000" enterkeyhint="send"><button class="send" aria-label="Send"><svg class="ic" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></form>
+    <form class="comp glass" id="comp"><button type="button" class="emj" id="emjBtn" aria-label="Emoji">😊</button><button type="button" class="gifbtn" id="gifBtn" aria-label="GIF">GIF</button><input id="txt" autocomplete="off" placeholder="Message" maxlength="2000" enterkeyhint="send"><button class="send" aria-label="Send"><svg class="ic" viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg></button></form>
   </div>
 </main>
 </div>
 
 <div class="ov" id="sheetOv" hidden><div class="sheet glass" id="sheet"></div></div>
-<div class="ov" id="tourOv" hidden><div class="sheet glass" id="tour"></div></div>
 <div class="ov" id="callOv" hidden><div class="call glass" id="callCard"></div></div>
 
 <script src="app.js"></script>

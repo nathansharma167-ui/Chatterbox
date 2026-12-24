@@ -12,6 +12,7 @@ const PATHS = {
   plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6z',
   send: 'M2 21l21-9L2 3v7l15 2-15 2z',
   back: 'M15.4 5.4 14 4l-8 8 8 8 1.4-1.4L8.8 12z',
+  down: 'M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z',
   smile: 'M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm3.5-9c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5zm-7 0c.83 0 1.5-.67 1.5-1.5S9.33 8 8.5 8 7 8.67 7 9.5 7.67 11 8.5 11zm3.5 6.5c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5z',
   flip: 'M20 4h-3.2L15 2H9L7.2 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-5 11.5V13H9v2.5L5.5 12 9 8.5V11h6V8.5l3.5 3.5z',
   swap: 'M16 17.01V10h-2v7.01h-3L15 21l4-3.99zM9 3 5 6.99h3V14h2V6.99h3z',
@@ -26,6 +27,7 @@ const LGP = {
   me: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.6 20c0-3.5 3.3-5.8 7.4-5.8s7.4 2.3 7.4 5.8',
   plus: 'M12 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-5M18.4 3.8a1.9 1.9 0 0 1 2.7 2.7L12.2 15.4l-3.7.9.9-3.7z',
   send: 'M12 19V5M6 11l6-6 6 6',
+  down: 'M12 5v14M6 13l6 6 6-6',
   back: 'M15 5l-7 7 7 7'
 };
 const isLG = () => document.documentElement.classList.contains('lg');
@@ -124,7 +126,7 @@ $('#upForm').onsubmit = async e => {
   e.preventDefault(); const err = $('#upErr'); err.textContent = ''; $('#upBtn').disabled = true;
   try {
     await api('signup', { name: $('#fName').value, username: $('#fUser').value, password: $('#fPass').value, about: $('#fAbout').value, hue: color });
-    $('#fPass').value = ''; await start(); startTour(0);
+    $('#fPass').value = ''; await start();
   } catch (x) { err.textContent = x.message; } finally { $('#upBtn').disabled = false; }
 };
 $('#inForm').onsubmit = async e => {
@@ -182,15 +184,16 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && me
 /* ---------- shell ---------- */
 function enter() {
   $('#boot').hidden = true; $('#auth').hidden = true; $('#app').hidden = false;
-  applyLook(); renderTabs(); refreshIcons(); renderAll(); title();
+  applyLook(); renderTabs(); refreshIcons(); freshList(); renderAll(); title(); pushBoot();
 }
 const TABS = [['chats', 'Chats', 'chat'], ['calls', 'Calls', 'phone'], ['people', 'People', 'people'], ['me', 'Me', 'me']];
 let tabsBuilt = false;
+function freshList() { const L = $('#list'); L.classList.remove('fresh'); void L.offsetWidth; L.classList.add('fresh'); clearTimeout(freshList.t); freshList.t = setTimeout(() => L.classList.remove('fresh'), 1000); }
 function renderTabs() {
   const t = $('#tabs');
   if (!tabsBuilt) {
     tabsBuilt = true; const ln = el('span', 'lens'); ln.id = 'lens'; t.append(ln);
-    for (const [k, l, i] of TABS) { const b = el('button'); b.dataset.k = k; b.innerHTML = ic(i); b.append(el('span', null, l)); b.onclick = () => { state.tab = k; $('#q').value = ''; renderTabs(); renderAll(); }; t.append(b); }
+    for (const [k, l, i] of TABS) { const b = el('button'); b.dataset.k = k; b.innerHTML = ic(i); b.append(el('span', null, l)); b.onclick = () => { state.tab = k; $('#q').value = ''; freshList(); renderTabs(); renderAll(); }; t.append(b); }
   }
   const hasU = totalUnread() > 0;
   for (const b of t.querySelectorAll('button')) {
@@ -220,10 +223,25 @@ $('#q').oninput = renderList;
 $('#newBtn').onclick = () => { state.tab = 'people'; renderTabs(); renderAll(); $('#q').focus(); };
 
 /* ---------- lists ---------- */
+function renderGreet() {
+  const g = $('#greet'); if (!g) return;
+  if (!isLG() || state.tab !== 'chats' || !me) { g.textContent = ''; return; }
+  const h = new Date().getHours(), n = totalUnread(), who = ((me.name || '').split(' ')[0]) || '';
+  g.textContent = (h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening') + (who ? ', ' + who : '') + (n ? ' · ' + n + ' unread' : '');
+}
 function renderList() {
   if (!me) return;
   const L = $('#list'); L.textContent = ''; const q = $('#q').value.trim().toLowerCase().replace(/^@/, '');
+  renderGreet();
   if (state.tab === 'chats') {
+    if (isLG() && !q) {
+      const on = [...users.values()].filter(u => u.id !== me.id && u.online && !((me.settings && me.settings.blocked) || []).includes(u.id));
+      if (on.length) {
+        const strip = el('div', 'strip'); strip.append(el('h5', null, 'Online now')); const sc = el('div', 'sc');
+        for (const u of on.slice(0, 14)) { const b = el('button', 'so'); b.append(avatar(u.id, 'l'), el('span', null, (dname(u.id) || '').split(' ')[0])); b.onclick = () => openChat(u.id); sc.append(b); }
+        strip.append(sc); L.append(strip);
+      }
+    }
     let rows = [...convos.values()].filter(c => c.lastAt && U(c.other)).sort((a, b) => b.lastAt - a.lastAt);
     if (q) rows = rows.filter(c => dname(c.other).toLowerCase().includes(q));
     if (!rows.length) {
@@ -286,7 +304,8 @@ function renderMe(L) {
     srow('Read receipts', toggle(!s.noReceipts, on => saveSettings({ noReceipts: !on }))),
     srow('Blocked people', el('span', 'v', s.blocked.length ? String(s.blocked.length) : 'None'), blockedList)
   ]));
-  L.append(group('Account', [srow('Change username', null, editProfile), srow('Change password', null, changePassword), srow('Replay tutorial', null, () => startTour(0)), srow('Log out', null, logout), srow('Delete account', null, deleteAccount, 'bad')]));
+  L.append(group('Notifications', [pushRow()]));
+  L.append(group('Account', [srow('Change username', null, editProfile), srow('Change password', null, changePassword), srow('Log out', null, logout), srow('Delete account', null, deleteAccount, 'bad')]));
   L.append(group('About', [srow('Chatterbox 1.0', el('span', 'v', 'Calls are peer to peer')), srow('Messages are stored on the server that hosts this app.', null)]));
 }
 const prefs = () => Object.assign({ textSize: 'm', previews: true, dnd: false, cleared: {} }, me && me.settings);
@@ -363,12 +382,15 @@ function renderMsgs(scroll) {
   const near = box.scrollHeight - box.scrollTop - box.clientHeight < 180 || !box.dataset.s;
   box.textContent = ''; let day = '';
   const shown = msgs.filter(x => x.ts > clearedAt(state.active));
+  if (box.dataset.c !== String(state.active)) { box._ids = new Set(); box._at = new Map(); }
+  const ids = box._ids, at = box._at, nowT = Date.now();
+  if (!ids.size) shown.forEach(x => ids.add(x.id)); else for (const x of shown) if (!ids.has(x.id)) { ids.add(x.id); at.set(x.id, nowT); }
   if (!shown.length) box.append(el('div', 'chat-empty', 'No messages yet. Say hi 👋'));
   for (const m of shown) {
     const d = new Date(m.ts).toDateString();
     if (d !== day) { day = d; box.append(el('div', 'day', new Date(m.ts).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }))); }
     const rx = Object.values(m.reacts || {}), mine = m.from === me.id;
-    const b = el('div', 'b' + (mine ? ' me' : '') + (m.deleted ? ' del' : '') + (rx.length ? ' hasrx' : ''));
+    const b = el('div', 'b' + (at.has(m.id) && nowT - at.get(m.id) < 700 ? ' in' : '') + (mine ? ' me' : '') + (m.deleted ? ' del' : '') + (rx.length ? ' hasrx' : ''));
     if (m.reply && !m.deleted) { const q = el('div', 'rq'); q.append(el('b', null, m.reply.name), document.createTextNode(m.reply.text)); b.append(q); }
     const gu = !m.deleted && gifOf(m.text);
     if (gu) { const im = new Image(); im.className = 'gif'; im.loading = 'lazy'; im.alt = 'GIF'; im.referrerPolicy = 'no-referrer'; im.src = gu; im.onload = () => { if (near) box.scrollTop = box.scrollHeight; }; b.append(im); b.classList.add('gifb'); }
@@ -377,6 +399,7 @@ function renderMsgs(scroll) {
     if (rx.length && !m.deleted) b.append(el('span', 'rx', [...new Set(rx)].join('') + (rx.length > 1 ? ' ' + rx.length : '')));
     if (!m.deleted) b.onclick = () => msgMenu(m); box.append(b);
   }
+  box.dataset.c = String(state.active); box.dataset.n = shown.length;
   if (near) { box.scrollTop = box.scrollHeight; box.dataset.s = 1; }
 }
 function msgMenu(m) {
@@ -465,6 +488,7 @@ function dropCall() {
 }
 async function handleSignal({ from, callId, type, data }) {
   if (type === 'invite') {
+    if (callState && callState.id === callId) return;
     if (callState) { api('signal', { to: from, callId, type: 'decline', data: { reason: 'busy' } }).catch(() => { }); return; }
     if (prefs().dnd) { api('signal', { to: from, callId, type: 'decline', data: { reason: 'dnd' } }).catch(() => { }); return; }
     callState = { id: callId, other: from, video: !!(data && data.video), dir: 'in', phase: 'ringing', offer: data && data.sdp, pending: [] };
@@ -607,23 +631,6 @@ const EMOJIS=Array.from('😀😃😄😁😆😅😂🤣😊🙂😉😍🥰�
   document.getElementById('comp').addEventListener('submit',()=>{p.hidden=true;btn.textContent='😊'});
 })();
 
-const TOUR = [['👋', 'Welcome to Chatterbox', 'Chat and call people you know. Here is a 30-second tour.'],
-['🔎', 'Find people', 'Open People and search by name or @username. Everyone who signs up on this site shows up. Send them the link so they can make an account.'],
-['💬', 'Send messages', 'Tap a message to reply, react or delete it for everyone. Two ticks mean sent and read. Tap a name at the top of a chat for their info, to clear the chat or to block them.'],
-['📞', 'Calls', 'Tap the phone or camera in a chat for a voice or video call. Allow the mic and camera when your browser asks. Mute, keypad and a ring tone are built in.'],
-['⚙️', 'Make it yours', 'In Me you can change your username, theme, text size, privacy, do not disturb and blocked people. You can replay this tour there any time.']];
-let tourI = 0;
-function startTour(i) { tourI = i || 0; renderTour(); $('#tourOv').hidden = false; }
-function endTour() { $('#tourOv').hidden = true; }
-function renderTour() {
-  const [e, t, d] = TOUR[tourI], box = $('#tour'); box.textContent = ''; const w = el('div', 'tour'); w.append(el('div', 'big', e), el('h3', null, t), el('p', null, d));
-  const dots = el('div', 'dots'); TOUR.forEach((_, k) => dots.append(el('i', k === tourI ? 'on' : ''))); w.append(dots); box.append(w);
-  const last = tourI === TOUR.length - 1; const nx = el('button', 'btn pri', last ? 'Get started' : 'Next'); nx.onclick = () => { if (last) endTour(); else { tourI++; renderTour(); } }; box.append(nx);
-  if (tourI > 0) { const bk = el('button', 'btn', 'Back'); bk.onclick = () => { tourI--; renderTour(); }; box.append(bk); }
-  if (!last) { const sk = el('button', 'btn', 'Skip'); sk.onclick = endTour; box.append(sk); }
-}
-
-
 /* ---------- wallpapers (chat and call screen), saved on this device ---------- */
 const WALLS = { none: ['Default', ''], mint: ['Mint', 'linear-gradient(160deg,#d7f5e6,#b8e6d0)'], sunset: ['Sunset', 'linear-gradient(160deg,#ffd6a5,#ff9ec4 55%,#a78bfa)'], ocean: ['Ocean', 'linear-gradient(160deg,#a5d8ff,#4dabf7 60%,#364fc7)'], lavender: ['Lavender', 'linear-gradient(160deg,#e9d8fd,#c4b5fd)'], forest: ['Forest', 'linear-gradient(160deg,#2b5d3a,#0f2d1c)'], night: ['Night', 'linear-gradient(160deg,#1b1f3b,#0b0d1a)'], dots: ['Dots', 'radial-gradient(rgba(0,0,0,.1) 1.5px,transparent 1.6px) 0 0/18px 18px,#efeae2'] };
 const CALLBG = { none: ['Default', ''], aurora: ['Aurora', 'linear-gradient(170deg,#0f9b8e,#5b3df5 70%,#1b1340)'], sunset: ['Sunset', 'linear-gradient(170deg,#ff9a56,#e0457b 60%,#4a1d6b)'], ocean: ['Ocean', 'linear-gradient(170deg,#38bdf8,#2563eb 60%,#0b1b4d)'], forest: ['Forest', 'linear-gradient(170deg,#3a8f5a,#14452b 70%,#081a10)'], night: ['Night', 'linear-gradient(170deg,#2b2f55,#0d0f22)'] };
@@ -690,3 +697,62 @@ function wallSheet(kind) {
   $('#emjBtn').addEventListener('click', () => { p.hidden = true; });
   $('#comp').addEventListener('submit', () => { p.hidden = true; });
 })();
+
+/* ---------- jump to latest (shown in Liquid Glass) ---------- */
+(function () {
+  const box = $('#msgs'), main = $('#main'); if (!box || !main) return;
+  const tb = el('button', 'circ tobot'); tb.type = 'button'; tb.setAttribute('aria-label', 'Jump to latest'); tb.innerHTML = ic('down'); main.append(tb);
+  tb.onclick = () => box.scrollTo({ top: box.scrollHeight, behavior: 'smooth' });
+  box.addEventListener('scroll', () => tb.classList.toggle('show', box.scrollHeight - box.scrollTop - box.clientHeight > 280), { passive: true });
+  new MutationObserver(() => { tb.innerHTML = ic('down'); }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+})();
+
+
+/* ---------- alerts when the app is closed (web push) ---------- */
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent), isStandalone = () => navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const keyBytes = k => { const p = '='.repeat((4 - k.length % 4) % 4), r = atob((k + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* needs https */ });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'open' && me && U(e.data.from)) openChat(e.data.from); });
+}
+async function pushSubscribe() {
+  const reg = await navigator.serviceWorker.ready, { key } = await api('push/key'), want = keyBytes(key);
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.options && sub.options.applicationServerKey) { const have = new Uint8Array(sub.options.applicationServerKey); if (have.length !== want.length || have.some((b, i) => b !== want[i])) { await sub.unsubscribe(); sub = null; } }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: want });
+  await api('push/sub', { sub: sub.toJSON() });
+}
+function installHelp() {
+  sheet('Add to Home Screen first', [{ label: 'OK', pri: true }], el('p', 'hint', 'iPhone only allows alerts for apps on the Home Screen. In Safari tap the Share button, choose Add to Home Screen, then open Chatterbox from there and turn alerts on.'));
+}
+async function enablePush() {
+  if (!pushOK()) { if (isIOS && !isStandalone()) installHelp(); else say('This browser can’t show alerts when the app is closed.'); return false; }
+  if (isIOS && !isStandalone()) { installHelp(); return false; }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { say('Alerts are blocked. Allow notifications for Chatterbox in your phone settings.'); return false; }
+    await pushSubscribe(); try { localStorage.setItem('cb_push', '1'); } catch (e) { /* */ } return true;
+  } catch (e) { say('Could not turn on alerts: ' + e.message); return false; }
+}
+async function disablePush() {
+  try { localStorage.setItem('cb_push', '0'); const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (sub) { await api('push/unsub', { endpoint: sub.endpoint }).catch(() => { }); await sub.unsubscribe(); } } catch (e) { /* */ }
+}
+function pushRow() {
+  let on = false; try { on = localStorage.getItem('cb_push') === '1' && 'Notification' in window && Notification.permission === 'granted'; } catch (e) { /* */ }
+  const t = toggle(on, async v => { if (v) { const ok = await enablePush(); if (!ok) t.querySelector('input').checked = false; } else disablePush(); });
+  return srow('Call and message alerts', t);
+}
+function pushBoot() {
+  let want = false, asked = false; try { want = localStorage.getItem('cb_push') === '1'; asked = localStorage.getItem('cb_pushask') === '1'; } catch (e) { /* */ }
+  if (pushOK() && want && Notification.permission === 'granted') { pushSubscribe().catch(() => { }); return; }
+  const m = /[?&]open=([a-f0-9]{16})/.exec(location.search); if (m && U(m[1])) { openChat(m[1]); history.replaceState(null, '', '/'); }
+  if (asked || (pushOK() && Notification.permission !== 'default') || (!pushOK() && !isIOS)) return;
+  setTimeout(() => {
+    try { localStorage.setItem('cb_pushask', '1'); } catch (e) { /* */ }
+    if (callState) return;
+    const ios = isIOS && !isStandalone();
+    sheet('Get calls when the app is closed', ios ? [{ label: 'Show me how', pri: true, fn: installHelp }, { label: 'Not now' }] : [{ label: 'Turn on alerts', pri: true, fn: enablePush }, { label: 'Not now' }],
+      el('p', 'hint', ios ? 'Add Chatterbox to your Home Screen to be alerted when someone calls or messages you and the app is closed.' : 'Allow notifications so you are alerted when someone calls or messages you and the app is closed.'));
+  }, 1800);
+}

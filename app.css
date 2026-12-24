@@ -236,9 +236,7 @@ html:not(.lg) .lgonly{display:none}
 .call.end{justify-content:center;text-align:center}.call.end .big{font-size:54px}.call.end h2{color:#fff}.call.end.bad h2{color:#ffb4ae}.call.end p{color:rgba(255,255,255,.8)}
 
 .b{font-size:var(--msg,16px)}
-.tour{text-align:center}.tour .big{font-size:54px;line-height:1.1;margin:10px 0 4px}.tour h3{font-size:22px;margin:2px 6px}.tour p{margin:6px 10px 10px;color:var(--mut);font-size:15px}
 .dots{display:flex;gap:6px;justify-content:center;margin:6px 0 12px}.dots i{width:7px;height:7px;border-radius:50%;background:rgba(127,127,127,.4);transition:width .3s}.dots i.on{background:var(--acc);width:20px;border-radius:4px}
-#tourOv{z-index:11}
 
 /* ---- Liquid Glass (Beta) layout: icons, buttons and spacing move. The classic look is untouched. ---- */
 .ic.ol{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -296,3 +294,41 @@ html.cbg .call{background:var(--callbg)!important}
 .rtray button{font-size:28px;padding:4px 6px;border-radius:14px;transition:transform .2s cubic-bezier(.3,1.6,.5,1)}.rtray button:active{transform:scale(1.35)}
 .fl{position:fixed;bottom:22%;font-size:46px;z-index:12;pointer-events:none;animation:flup 3s ease-out forwards;filter:drop-shadow(0 4px 10px rgba(0,0,0,.35))}
 @keyframes flup{from{transform:translateY(0) scale(.5);opacity:0}15%{opacity:1;transform:translateY(-30px) scale(1.2)}to{transform:translateY(-280px) scale(1);opacity:0}}
+
+/* ---- Liquid Glass (Beta): moved controls, extras and smoother motion. Everything below only applies to html.lg ---- */
+.ht{flex:1;min-width:0}.greet,.tobot,.strip{display:none}
+html.lg .greet{display:block;font-size:14px;color:var(--mut);margin:2px 2px 0}.greet:empty{display:none!important}
+/* search moves to a pill at the bottom, next to the floating compose button */
+html.lg .srch{position:absolute;left:16px;right:88px;bottom:88px;margin:0;z-index:4}
+html.lg .srch input{height:56px;padding:0 22px;border-radius:28px;background:var(--glass);border:1px solid var(--edge);-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);box-shadow:0 10px 26px var(--shade),inset 0 1px 0 rgba(255,255,255,.5);transition:box-shadow .3s,transform .3s cubic-bezier(.2,1.2,.4,1)}
+html.lg .srch input:focus{transform:scale(1.02);box-shadow:0 14px 34px var(--shade),0 0 0 2px var(--acc)}
+/* who is online, as a row of avatars */
+html.lg .strip{display:block;margin:0 0 8px}
+html.lg .strip h5{margin:4px 8px 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+html.lg .sc{display:flex;gap:14px;overflow-x:auto;padding:4px 8px 10px;scrollbar-width:none}.sc::-webkit-scrollbar{display:none}
+html.lg .so{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px;flex:none;transition:transform .3s cubic-bezier(.3,1.6,.5,1)}
+html.lg .so:active{transform:scale(.9)}
+/* jump to latest */
+html.lg .tobot{display:grid;position:absolute;right:18px;bottom:104px;z-index:5;opacity:0;pointer-events:none;transform:translateY(12px) scale(.8);transition:opacity .25s,transform .35s cubic-bezier(.2,1.4,.4,1)}
+html.lg .tobot.show{opacity:1;pointer-events:auto;transform:none}
+html.lg .tobot .ic{width:22px;height:22px}
+/* motion */
+@keyframes lgRowIn{from{opacity:0;transform:translateY(16px) scale(.96)}to{opacity:1;transform:none}}
+@keyframes lgBubIn{from{opacity:0;transform:translateY(14px) scale(.88)}to{opacity:1;transform:none}}
+@keyframes lgPane{from{opacity:0;transform:translateX(28px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes lgPop{from{opacity:0;transform:scale(.9) translateY(12px)}to{opacity:1;transform:none}}
+@keyframes lgSheet{from{opacity:0;transform:translateY(40px) scale(.97)}to{opacity:1;transform:none}}
+html.lg .list.fresh>*{animation:lgRowIn .55s cubic-bezier(.2,1,.3,1) both}
+html.lg .list.fresh>*:nth-child(2){animation-delay:.05s}html.lg .list.fresh>*:nth-child(3){animation-delay:.1s}html.lg .list.fresh>*:nth-child(4){animation-delay:.15s}
+html.lg .list.fresh>*:nth-child(5){animation-delay:.2s}html.lg .list.fresh>*:nth-child(6){animation-delay:.25s}html.lg .list.fresh>*:nth-child(n+7){animation-delay:.3s}
+html.lg .b.in{animation:lgBubIn .4s cubic-bezier(.2,1.3,.4,1) both;transform-origin:0 100%}html.lg .b.me.in{transform-origin:100% 100%}
+html.lg #app.chat main{animation:lgPane .42s cubic-bezier(.2,.9,.3,1)}
+html.lg .call{animation:lgPop .5s cubic-bezier(.2,1.2,.3,1)}
+html.lg #sheet{animation:lgSheet .4s cubic-bezier(.2,1.1,.3,1)}
+html.lg .gifp,html.lg .emp{animation:lgPop .3s cubic-bezier(.2,1.2,.3,1)}
+html.lg .circ,html.lg .send,html.lg .rnd,html.lg .btn,html.lg .emj,html.lg .gifbtn,html.lg .row{transition:transform .3s cubic-bezier(.3,1.6,.5,1),background .25s,box-shadow .25s}
+html.lg .circ:active,html.lg .send:active,html.lg .rnd:active,html.lg .btn:active,html.lg .emj:active,html.lg .gifbtn:active{transform:scale(.9)}
+html.lg .row:active{transform:scale(.98)}
+html.lg .msgs,html.lg .list{scroll-behavior:smooth}
+
+.hint{font-size:14px;color:var(--mut);line-height:1.45;margin:2px 4px 12px}

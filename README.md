@@ -40,6 +40,7 @@ The site must be served over https for calls to work. Every option below gives y
 | PORT | Port to listen on | 3000 |
 | DATA_DIR | Folder for db.json (accounts, chats, calls) | ./data |
 | ICE_SERVERS | JSON list of STUN/TURN servers for calls | Google public STUN |
+| GIPHY_KEY | Optional. Turns on GIF search (free key from developers.giphy.com). Without it you can still paste GIPHY or Tenor GIF links | off |
 
 ## If calls connect on Wi-Fi but fail on mobile data
 
@@ -58,3 +59,11 @@ Some mobile networks block direct phone to phone connections. Add a TURN relay. 
 - Classic white and green look by default. Me, then Appearance, then Liquid Glass (Beta) switches to the glass look.
 - Emoji picker next to the message box.
 - Message yourself (People, top row): notes to self, echoed back.
+
+## Alerts when the app is closed
+
+Chatterbox can send a notification for incoming calls and messages when the app is closed (web push).
+- On iPhone: open the site in Safari, tap Share, Add to Home Screen, open Chatterbox from the Home Screen, then turn on alerts when asked (or in Me, Settings, Notifications). iOS 16.4 or newer.
+- iPhone shows a normal notification, not the full-screen call screen that WhatsApp has. A web app cannot use the phone's call screen. Tap the notification and the call screen opens in the app.
+- Keys are made automatically. To keep alerts working after a restart, set VAPID_PUBLIC and VAPID_PRIVATE to the values you want to keep (optional).
+- On Render's free plan the server sleeps after 15 minutes without visits, which also resets saved accounts. A paid plan with a disk keeps them.
