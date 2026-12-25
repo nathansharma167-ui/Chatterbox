@@ -577,17 +577,29 @@ function renderCallUI() {
     for (const k of '123456789*0#') { const b = el('button', null, k); b.type = 'button'; b.onclick = () => { cs.dig = ((cs.dig || '') + k).slice(-18); d.textContent = cs.dig; Ring.sfx(k); try { const sn = pc && pc.getSenders().find(x => x.track && x.track.kind === 'audio'); if (sn && sn.dtmf) sn.dtmf.insertDTMF(k, 120, 60); } catch (e) { /* */ } }; pad.append(b); }
     kids.push(d, pad);
   }
-  kids.push(acts);
-  if (live || cs.phase === 'connecting') {
-    const bar = el('div', 'camb');
-    const item = (cls, fn, label, icon) => { const w = el('div', 'cbi'), b2 = btn('gl sm' + cls, fn, label, icon); w.append(b2, el('span', null, label)); return w; };
-    if (live) bar.append(item(cs.tray ? ' act' : '', () => { cs.tray = !cs.tray; renderCallUI(); }, 'React', 'smile'));
-    if (cs.video && localStream) bar.append(
-      item('', flipCam, 'Flip camera', 'flip'),
-      item(cs.swap ? ' act' : '', () => { cs.swap = !cs.swap; renderCallUI(); }, 'Swap view', 'swap'),
-      item(cs.noself ? ' act' : '', () => { cs.noself = !cs.noself; renderCallUI(); }, cs.noself ? 'Show mine' : 'Hide mine', 'pip'));
+  const vdock = cs.video && cs.phase !== 'ringing' && (live || cs.phase === 'connecting');
+  if (vdock) {
+    /* video call: one small control pill and a hang up button along the bottom, so the other person stays visible */
+    const row = el('div', 'vrow'), x = (cls, fn, label, icon) => btn('gl xs' + cls, fn, label, icon);
+    row.append(
+      x(cs.muted ? ' act' : '', () => { cs.muted = !cs.muted; if (localStream) localStream.getAudioTracks().forEach(t => { t.enabled = !cs.muted; }); renderCallUI(); }, cs.muted ? 'Unmute' : 'Mute', cs.muted ? 'mic+slash' : 'mic'),
+      x(cs.camOff ? ' act' : '', () => { cs.camOff = !cs.camOff; if (localStream) localStream.getVideoTracks().forEach(t => { t.enabled = !cs.camOff; }); renderCallUI(); }, cs.camOff ? 'Camera on' : 'Camera off', cs.camOff ? 'video+slash' : 'video'));
+    if (live) row.append(x(cs.tray ? ' act' : '', () => { cs.tray = !cs.tray; renderCallUI(); }, 'React', 'smile'));
+    if (localStream) row.append(
+      x('', flipCam, 'Flip camera', 'flip'),
+      x(cs.swap ? ' act' : '', () => { cs.swap = !cs.swap; renderCallUI(); }, 'Swap view', 'swap'),
+      x(cs.noself ? ' act' : '', () => { cs.noself = !cs.noself; renderCallUI(); }, cs.noself ? 'Show mine' : 'Hide mine', 'pip'));
+    if (live) { const kb = x(cs.pad ? ' act' : '', () => { cs.pad = !cs.pad; renderCallUI(); }, cs.pad ? 'Hide keypad' : 'Keypad', 'phone'); kb.textContent = '⌨️'; row.append(kb); }
+    const dock = el('div', 'vdock'); dock.append(row, btn('no hang md', () => endCall('hangup'), 'End call', 'phone'));
     if (live && cs.tray) { const tr = el('div', 'rtray'); for (const e of REACTS) { const b3 = el('button', null, e); b3.type = 'button'; b3.onclick = () => sendReact(e); tr.append(b3); } kids.push(tr); }
-    kids.push(bar);
+    kids.push(dock);
+  } else {
+    kids.push(acts);
+    if (live) {
+      const bar = el('div', 'camb'), w = el('div', 'cbi'); w.append(btn('gl sm' + (cs.tray ? ' act' : ''), () => { cs.tray = !cs.tray; renderCallUI(); }, 'React', 'smile'), el('span', null, 'React')); bar.append(w);
+      if (cs.tray) { const tr = el('div', 'rtray'); for (const e of REACTS) { const b3 = el('button', null, e); b3.type = 'button'; b3.onclick = () => sendReact(e); tr.append(b3); } kids.push(tr); }
+      kids.push(bar);
+    }
   }
   card.replaceChildren(...kids); rv.play().catch(() => { }); lv.play().catch(() => { });
   clearInterval(callTick); if (live) callTick = setInterval(() => { const t = $('#ctime'); if (t && callState && callState.t0) t.textContent = durS(Date.now() - callState.t0); }, 1000);
