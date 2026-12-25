@@ -23,6 +23,11 @@ function writeNow() {
 const save = () => { if (!saveTimer) saveTimer = setTimeout(() => { try { writeNow(); } catch (e) { console.error('save failed', e); } }, 500); };
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => { try { writeNow(); } catch (e) {} process.exit(0); });
 
+if (!db.socialMig) {
+  for (const k of Object.keys(db.messages)) { const [a, b] = k.split('_'); if (a !== b && db.users[a] && db.users[b] && !(db.users[a].settings.blocked || []).includes(b) && !(db.users[b].settings.blocked || []).includes(a)) for (const [x, y] of [[a, b], [b, a]]) { const f = (db.users[x].social = db.users[x].social || { friends: [], inc: [], out: [] }).friends; if (!f.includes(y)) f.push(y); } }
+  db.socialMig = true;
+}
+
 /* ---------- web push: calls and messages reach people when the app is closed. No dependencies. ---------- */
 const b64u = buf => Buffer.from(buf).toString('base64url');
 const PUSH_HOSTS = /^https:\/\/(?:[\w-]+\.)*(?:push\.apple\.com|fcm\.googleapis\.com|android\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)\//;
@@ -79,6 +84,11 @@ const isId = s => typeof s === 'string' && /^[a-f0-9]{16}$/.test(s);
 const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const scrypt = (pw, salt) => new Promise((ok, no) => crypto.scrypt(pw, salt, 64, (e, k) => e ? no(e) : ok(k.toString('hex'))));
 const safeEq = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+const soc = u => u.social || (u.social = { friends: [], inc: [], out: [] });
+const areFriends = (a, b) => !!(db.users[a] && db.users[b] && soc(db.users[a]).friends.includes(b));
+const unlist = (arr, x) => { const i = arr.indexOf(x); if (i >= 0) arr.splice(i, 1); };
+const sendSocial = id => { const u = db.users[id]; if (u) send(id, 'social', { social: soc(u) }); };
+function unfriend(a, b) { for (const [x, y] of [[a, b], [b, a]]) { const u = db.users[x]; if (!u) continue; const s = soc(u); unlist(s.friends, y); unlist(s.inc, y); unlist(s.out, y); } }
 const blocked = (a, b) => (db.users[a] && db.users[a].settings.blocked.includes(b)) || (db.users[b] && db.users[b].settings.blocked.includes(a));
 function iceServers() {
   try { if (process.env.ICE_SERVERS) return JSON.parse(process.env.ICE_SERVERS); } catch (e) { console.error('ICE_SERVERS is not valid JSON'); }
@@ -95,7 +105,7 @@ setInterval(() => { for (const s of conns.values()) for (const r of s) r.write('
 
 function pub(u) {
   const hide = u.settings.hideSeen;
-  return { id: u.id, username: u.username, name: u.name, about: u.about, hue: u.hue,
+  return { id: u.id, username: u.username, name: u.name, about: u.about, hue: u.hue, av: u.avV || 0,
     online: hide ? false : online(u.id), lastSeen: hide ? null : u.lastSeen };
 }
 const unreadOf = (chat, uid) => (db.messages[chat] || []).filter(m => m.to === uid && !m.seen && !m.deleted).length;
@@ -168,7 +178,7 @@ const priv = {
   },
   async 'GET /api/bootstrap'(req, res, b, u) {
     const convos = mineChats(u.id).map(c => convoOf(c, u.id)).filter(Boolean);
-    json(res, 200, { me: Object.assign(pub(u), { settings: u.settings, online: true, lastSeen: u.lastSeen }), users: Object.values(db.users).map(pub), convos, calls: callsOf(u.id), iceServers: iceServers() });
+    json(res, 200, { me: Object.assign(pub(u), { social: soc(u), settings: u.settings, online: true, lastSeen: u.lastSeen }), users: Object.values(db.users).map(pub), convos, calls: callsOf(u.id), iceServers: iceServers() });
   },
   async 'GET /api/events'(req, res, b, u) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -210,6 +220,7 @@ const priv = {
     if (!isId(to) || !db.users[to]) return bad(res, 'Unknown user');
     if (!text) return bad(res, 'Empty message');
     if (blocked(u.id, to)) return bad(res, "You can't message this person.", 403);
+    if (to !== u.id && !areFriends(u.id, to)) return bad(res, 'You can message this person after they accept your friend request.', 403);
     const chat = chatId(u.id, to);
     const m = { id: rid(6), chat, from: u.id, to, text, ts: Date.now(), reply: null, reacts: {}, deleted: false, read: false, seen: false };
     if (b.reply && typeof b.reply === 'object') m.reply = { name: str(b.reply.name, 40), text: str(b.reply.text, 80) };
@@ -246,7 +257,7 @@ const priv = {
     send(u.id, 'convo', { chat: b.chat, unread: 0 }); json(res, 200, { ok: true });
   },
   async 'POST /api/typing'(req, res, b, u) {
-    if (isId(b.to) && db.users[b.to] && !blocked(u.id, b.to)) send(b.to, 'typing', { from: u.id });
+    if (isId(b.to) && db.users[b.to] && !blocked(u.id, b.to) && areFriends(u.id, b.to)) send(b.to, 'typing', { from: u.id });
     json(res, 200, { ok: true });
   },
   async 'POST /api/signal'(req, res, b, u) { return signal(res, b, u); },
@@ -271,10 +282,39 @@ const priv = {
     if (Object.values(db.users).some(x => x.username === nu && x.id !== u.id)) return bad(res, 'That username is taken.', 409);
     u.username = nu; save(); sendAll('user', { user: pub(u) }); json(res, 200, { ok: true });
   },
+  async 'POST /api/friend'(req, res, b, u) {
+    const id = b.id, act = b.action;
+    if (!isId(id) || !db.users[id] || id === u.id) return bad(res, 'Unknown user');
+    const o = db.users[id], me = soc(u), th = soc(o);
+    if (act === 'request') {
+      if (blocked(u.id, id)) return bad(res, "You can't add this person.", 403);
+      if (me.friends.includes(id)) return json(res, 200, { social: me });
+      if (me.inc.includes(id)) { unlist(me.inc, id); unlist(th.out, u.id); me.friends.push(id); th.friends.push(u.id); }
+      else if (!me.out.includes(id)) { me.out.push(id); th.inc.push(u.id); if (!online(id) && !o.settings.dnd) pushTo(id, { type: 'msg', from: u.id, name: u.name, text: 'sent you a friend request 👋' }); }
+    } else if (act === 'accept') {
+      if (!me.inc.includes(id)) return bad(res, 'No request from this person.', 404);
+      if (blocked(u.id, id)) return bad(res, "You can't add this person.", 403);
+      unlist(me.inc, id); unlist(th.out, u.id); if (!me.friends.includes(id)) me.friends.push(id); if (!th.friends.includes(u.id)) th.friends.push(u.id);
+    } else if (act === 'decline') { unlist(me.inc, id); unlist(th.out, u.id); unlist(th.out, id); }
+    else if (act === 'cancel') { unlist(me.out, id); unlist(th.inc, u.id); }
+    else if (act === 'remove') { unfriend(u.id, id); }
+    else return bad(res, 'Bad action');
+    save(); sendSocial(u.id); sendSocial(id); json(res, 200, { social: soc(u) });
+  },
+  async 'POST /api/avatar'(req, res, b, u) {
+    if (b.remove) { delete u.avatar; u.avV = (u.avV || 0) + 1; save(); sendAll('user', { user: pub(u) }); return json(res, 200, { ok: true }); }
+    const d = typeof b.data === 'string' ? b.data : '';
+    if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(d) || d.length > 95000) return bad(res, 'That photo is too large. Try another one.');
+    const buf = Buffer.from(d.slice(23), 'base64');
+    if (buf.length < 200 || buf[0] !== 0xff || buf[1] !== 0xd8) return bad(res, 'That is not a valid photo.');
+    u.avatar = d.slice(23); u.avV = (u.avV || 0) + 1; save(); sendAll('user', { user: pub(u) }); json(res, 200, { ok: true, av: u.avV });
+  },
+  async 'POST /api/ai'(req, res, b, u) { return aiReply(res, b, u); },
   async 'POST /api/block'(req, res, b, u) {
     if (!isId(b.id) || !db.users[b.id]) return bad(res, 'Unknown user');
     const s = u.settings.blocked, i = s.indexOf(b.id);
     if (b.block && i < 0) s.push(b.id); if (!b.block && i >= 0) s.splice(i, 1);
+    if (b.block) { unfriend(u.id, b.id); sendSocial(u.id); sendSocial(b.id); }
     save(); json(res, 200, { blocked: s });
   },
   async 'POST /api/password'(req, res, b, u) {
@@ -290,7 +330,7 @@ const priv = {
     for (const c of mineChats(u.id)) delete db.messages[c];
     for (const k of Object.keys(db.sessions)) if (db.sessions[k].uid === u.id) delete db.sessions[k];
     for (const k of Object.keys(db.calls)) if (db.calls[k].from === u.id || db.calls[k].to === u.id) delete db.calls[k];
-    for (const o of Object.values(db.users)) o.settings.blocked = o.settings.blocked.filter(x => x !== u.id);
+    for (const o of Object.values(db.users)) { o.settings.blocked = o.settings.blocked.filter(x => x !== u.id); const sc = soc(o); sc.friends = sc.friends.filter(x => x !== u.id); sc.inc = sc.inc.filter(x => x !== u.id); sc.out = sc.out.filter(x => x !== u.id); }
     delete db.users[u.id]; save();
     const s = conns.get(u.id); if (s) for (const r of s) r.end(); conns.delete(u.id);
     sendAll('userx', { id: u.id });
@@ -320,7 +360,7 @@ function signal(res, b, u) {
   if (type === 'invite') {
     if (!isId(callId)) return bad(res, 'Bad call id');
     const c = db.calls[callId] = { id: callId, from: u.id, to, video: !!(data && data.video), state: 'ringing', ts: Date.now(), answeredAt: null, endedAt: null };
-    if (blocked(u.id, to)) { c.state = 'missed'; c.endedAt = Date.now(); save(); send(u.id, 'call', { call: c }); return json(res, 200, { delivered: false, reason: 'unavailable' }); }
+    if (blocked(u.id, to) || !areFriends(u.id, to)) { c.state = 'missed'; c.endedAt = Date.now(); save(); send(u.id, 'call', { call: c }); return json(res, 200, { delivered: false, reason: 'unavailable' }); }
     const callee = db.users[to], canPush = !online(to) && callee.push && callee.push.length && !callee.settings.dnd;
     if (!online(to) && !canPush) { c.state = 'missed'; c.endedAt = Date.now(); callUpdate(c); return json(res, 200, { delivered: false, reason: 'offline' }); }
     if (canPush) { pending.set(callId, [{ from: u.id, callId, type, data }]); pushTo(to, { type: 'call', callId, from: u.id, name: u.name, video: c.video }); }
@@ -340,7 +380,47 @@ function signal(res, b, u) {
   json(res, 200, { ok: true });
 }
 
+/* ---------- CharAi: uses Claude when ANTHROPIC_API_KEY is set, otherwise a small built-in helper ---------- */
+const aiRate = new Map();
+function basicAi(text) {
+  const t = text.toLowerCase().trim();
+  if (/^(hi|hello|hey|yo|sup)\b/.test(t)) return 'Hey! I’m CharAi 👋 Ask me for a joke, the time, a coin flip, a dice roll, or some quick maths.';
+  if (/joke/.test(t)) { const j = ['Why did the phone go to school? To get smarter. 📱', 'I told my Wi‑Fi a joke. It didn’t connect. 😅', 'Why was the chat so calm? Nobody left it on read. 💬']; return j[Math.floor(Math.random() * j.length)]; }
+  if (/\b(time|clock)\b/.test(t)) return 'It’s ' + new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + ' (server time).';
+  if (/\b(date|day|today)\b/.test(t)) return 'Today is ' + new Date().toDateString() + '.';
+  if (/coin|flip/.test(t)) return Math.random() < 0.5 ? 'Heads! 🪙' : 'Tails! 🪙';
+  if (/dice|roll/.test(t)) return 'You rolled a ' + (1 + Math.floor(Math.random() * 6)) + ' 🎲';
+  const m = t.replace(/[x×]/g, '*').replace(/÷/g, '/').match(/^(?:what is |what's |calc |calculate )?([\d\s+\-*/().%]+)\??$/);
+  if (m && /\d/.test(m[1]) && /[+\-*/%]/.test(m[1])) { try { const v = Function('"use strict";return (' + m[1] + ')')(); if (Number.isFinite(v)) return m[1].trim() + ' = ' + Math.round(v * 1e6) / 1e6; } catch (e) { /* fall through */ } }
+  if (/who are you|your name/.test(t)) return 'I’m CharAi, the assistant inside Chatterbox.';
+  if (/help|what can you/.test(t)) return 'I can tell jokes, the time and date, flip a coin, roll a dice and do quick maths. For smarter answers, the app owner can connect me to Claude.';
+  return 'I’m in basic mode right now, so I can’t answer that yet. Try “tell me a joke”, “flip a coin” or “12 * 7”. (The app owner can switch me to full AI by adding an ANTHROPIC_API_KEY on the server.)';
+}
+async function aiReply(res, b, u) {
+  const now = Date.now(), r = (aiRate.get(u.id) || []).filter(t => now - t < 60000);
+  if (r.length >= 15) return bad(res, 'Slow down a little. Try again in a minute.', 429);
+  r.push(now); aiRate.set(u.id, r);
+  const msgs = (Array.isArray(b.messages) ? b.messages : []).slice(-12).map(m => ({ role: m && m.role === 'assistant' ? 'assistant' : 'user', content: str(m && m.content, 1500) })).filter(m => m.content);
+  if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return bad(res, 'Say something first.');
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return json(res, 200, { reply: basicAi(msgs[msgs.length - 1].content), basic: true });
+  try {
+    const first = []; for (const m of msgs) { if (!first.length && m.role !== 'user') continue; if (first.length && first[first.length - 1].role === m.role) first[first.length - 1].content += '\n' + m.content; else first.push(m); }
+    const rr = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: process.env.AI_MODEL || 'claude-haiku-5-5', max_tokens: 600, system: 'You are CharAi, a friendly, concise assistant inside the Chatterbox chat app. Keep replies short and easy to read on a phone. The user is ' + u.name + '.', messages: first }) });
+    const j = await rr.json();
+    const text = j && Array.isArray(j.content) ? j.content.filter(c => c.type === 'text').map(c => c.text).join('') : '';
+    if (!text) { console.error('ai error', rr.status, JSON.stringify(j).slice(0, 300)); return json(res, 200, { reply: 'Sorry, I couldn’t think of an answer just now. Try again in a moment.', error: true }); }
+    json(res, 200, { reply: text.slice(0, 3000) });
+  } catch (e) { console.error('ai fail', e.message); json(res, 200, { reply: 'I can’t reach my brain right now. Try again soon.', error: true }); }
+}
+
 async function api(req, res, url) {
+  if (req.method === 'GET' && url.pathname.startsWith('/api/avatar/')) {
+    if (!authUser(req)) return bad(res, 'Please log in.', 401);
+    const t = db.users[url.pathname.slice(12)];
+    if (!t || !t.avatar) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable' }); return res.end(Buffer.from(t.avatar, 'base64'));
+  }
   const key = req.method + ' ' + url.pathname;
   let h = open[key], u = null;
   if (!h) { h = priv[key]; if (!h) return bad(res, 'Not found', 404); u = authUser(req); if (!u) return bad(res, 'Please log in.', 401); }

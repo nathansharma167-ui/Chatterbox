@@ -41,6 +41,8 @@ The site must be served over https for calls to work. Every option below gives y
 | DATA_DIR | Folder for db.json (accounts, chats, calls) | ./data |
 | ICE_SERVERS | JSON list of STUN/TURN servers for calls | Google public STUN |
 | GIPHY_KEY | Optional. Turns on GIF search (free key from developers.giphy.com). Without it you can still paste GIPHY or Tenor GIF links | off |
+| ANTHROPIC_API_KEY | Optional. Makes CharAi answer with Claude. Without it CharAi runs in a small built-in basic mode (jokes, time, coin, dice, maths) | basic mode |
+| AI_MODEL | Optional. Claude model CharAi uses | claude-haiku-5-5 |
 
 ## If calls connect on Wi-Fi but fail on mobile data
 
