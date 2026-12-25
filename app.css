@@ -344,3 +344,26 @@ html.lg .msgs,html.lg .list{scroll-behavior:smooth}
 .call.vid.live h2,.call.vid:not(.ring) h2{font-size:20px;align-self:flex-start;text-align:left;max-width:calc(100% - 112px)}
 .call.vid.live p,.call.vid:not(.ring) p{font-size:14px;margin:2px 0;align-self:flex-start;text-align:left}
 .call:not(.vid) .rnd{width:64px;height:64px}.call:not(.vid) .rnd.sm{width:50px;height:50px}.call:not(.vid) .acts{gap:24px;margin-top:30px}
+
+/* ---- friends, profile photos ---- */
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;-webkit-user-drag:none;user-select:none}
+.btn.sm{padding:8px 16px;font-size:14px}.btn.dim{opacity:.65}
+.prow{cursor:pointer}.pact{display:flex;gap:6px;flex:none}
+.lh{margin:12px 10px 6px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);font-weight:700}
+.pphoto{display:flex;align-items:center;gap:14px;margin-bottom:12px}.pphoto .av{width:84px;height:84px;font-size:34px}.pbtns{display:flex;flex-direction:column;gap:8px}
+.pbtns .btn{width:auto}
+/* ---- CharAi: Liquid Glass only ---- */
+.aibar{display:none}
+html.lg .aibar{display:flex;position:absolute;left:16px;right:16px;bottom:88px;z-index:4;gap:8px;align-items:center;padding:6px 6px 6px 20px;border-radius:30px}
+html.lg .aibar[hidden]{display:none}
+.aibar input{flex:1;min-width:0;height:44px;background:transparent;outline:0;border:0;font-size:16px;color:inherit}
+.aisend{width:44px;height:44px;color:#fff;background:linear-gradient(180deg,#b46bff,#6a5cff)!important;border-color:rgba(255,255,255,.4)}
+.aisend .ic{width:22px;height:22px;stroke-width:2.2}
+.aiw{display:flex;flex-direction:column;gap:12px;padding:4px 4px 0}
+.aitop{display:flex;align-items:center;gap:12px;padding:12px;border-radius:26px;background:var(--glass);border:1px solid var(--edge)}
+.ailogo{width:46px;height:46px;border-radius:16px;display:grid;place-items:center;color:#fff;background:linear-gradient(145deg,#c06bff,#4f7cff);flex:none}.ailogo .ic{width:26px;height:26px}
+.aim{display:flex;flex-direction:column;gap:8px}.aim .b{max-width:86%}
+.aichips{display:flex;flex-wrap:wrap;gap:8px}.aichips .btn{font-size:14px;padding:9px 14px}
+.aidots{display:flex;gap:5px;padding:13px 16px}.aidots i{width:8px;height:8px;border-radius:50%;background:var(--mut);animation:aid 1s infinite}.aidots i:nth-child(2){animation-delay:.15s}.aidots i:nth-child(3){animation-delay:.3s}
+@keyframes aid{0%,60%,100%{opacity:.3;transform:translateY(0)}30%{opacity:1;transform:translateY(-4px)}}
+html.lg .tabbar button{padding:8px 12px}
